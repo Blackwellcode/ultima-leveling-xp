@@ -6,3 +6,7 @@ data/*
 # lokale Werkzeug-Einstellungen
 .claude/
 prototype/
+
+# Geheimnisse (Claude-Setup 2026-11-17)
+.env*
+!.env.example

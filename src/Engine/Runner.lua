@@ -10,6 +10,25 @@ ns.Runner = R
 local P, S = ns.Progress, ns.State
 
 local OPTIONAL_LOOKAHEAD = 15
+local WORK_LOOKAHEAD = 15     -- so viele Schritte weit sucht die Reise-Regel den nächsten Arbeitsschritt
+local FP_DETOUR = 60          -- Sekunden: höchstens so viel Umweg für einen unbekannten Flugpunkt
+-- Reise der Quelle, die der Reiseplaner ersetzt (Flugpunkt lernen und Ruhestein binden sind Arbeit)
+local PLANNER_TRAVEL = { fly = true, zone = true, subzone = true, hs = true }
+-- Hinweise der Quelle mit Reisewissen, das der Planer nicht hat (Tor, Tunnel, Boot/Portal auf demselben
+-- Kontinent, Logout-Skip, Sprung): ein solcher Reise-Schritt bleibt Pflicht
+local TRAVEL_KNOWLEDGE = { "boat", "ship", "zeppelin", "tram", "portal", "tunnel", "gate", "door", "interact",
+    "logout", "skip", "jump", "elevator", "lift", "swim", "spirit healer", "die and" }
+-- Gebiete auf einem Kontinent, die nur Boot oder Portal verbinden: Teldrassil mit Rut'theran (Boot nach
+-- Darkshore) und Darnassus (nur über das Portal in Rut'theran) sind je ein eigenes Gebiet
+local function Region(inMap, m)
+    if inMap then
+        if S.InMap(1457) then return 1457 end
+        if S.InMap(1438) then return 1438 end
+        return nil
+    end
+    if m == 1457 or m == 1438 then return m end
+    return nil
+end
 local byId
 
 local function FactionLetter(faction)
@@ -50,15 +69,14 @@ function R.Candidates(player, kind)
     end
     table.sort(list, function(a, b)
         if a.lo ~= b.lo then return a.lo < b.lo end
-        if (a.era and 1 or 0) ~= (b.era and 1 or 0) then return not a.era end
         return a.n < b.n
     end)
     return list
 end
 
 -- Beste Route für das Level: die frueheste noch nicht abgeschlossene Route, deren Bereich das Level
--- enthaelt. Forever-eigene Routen vor Classic-Routen. So bleibt die Reihenfolge der Kette erhalten
--- (Westfall vor Darkshore), und bereits erledigte Routen werden uebersprungen.
+-- enthaelt. So bleibt die Reihenfolge der Kette erhalten (Westfall vor Darkshore), und bereits erledigte
+-- Routen werden uebersprungen. Classic-Fassungen gibt es seit 2026-11-29 nicht mehr in den Daten.
 -- Wie viele Quests einer Route sind für diesen Charakter noch zu holen (weder im Log noch abgegeben)?
 -- Maß dafür, ob sich eine Vorgänger-Route noch lohnt; Reise- und Trainer-Schritte zählen nicht.
 local PREDECESSOR_MIN = 3
@@ -83,28 +101,26 @@ function R.FindRoute(player, kind)
     -- Erst Routen, in denen das Level echt innen liegt (am Bereichsende lohnt die Route kaum noch),
     -- dann Routen, an deren Ende du stehst.
     for _, inside in ipairs({ true, false }) do
-        for _, pass in ipairs({ "forever", "era" }) do
-            for _, r in ipairs(R.Candidates(player, kind)) do
-                local upper
-                if inside then upper = player.level < r.hi else upper = player.level <= r.hi end
-                local fits = r.lo <= player.level and upper
-                if (pass == "forever") == (not r.era) and fits then
-                    fallback = fallback or r
-                    if not R.Evaluate(r.id).finished then
-                        -- Vorgänger zuerst: führt eine noch unfertige Route in diese hinein und passt dein
-                        -- Level noch in ihren Bereich, spielst du erst die zu Ende. Sonst fehlen dir ihre
-                        -- Level und Quests, und die Folge-Route schickt dich zu viel zu starken Gegnern.
-                        for _, p in ipairs(ns.db.predecessorFirst and R.Candidates(player, kind) or {}) do
-                            if p.id ~= r.id and p.lo <= player.level and player.level <= p.hi then
-                                for _, nx in ipairs(p.nx or {}) do
-                                    if nx.id == r.id and ns.Cond.Eval(nx.c, player) and R.OpenQuests(p, player) >= PREDECESSOR_MIN then
-                                        return p
-                                    end
+        for _, r in ipairs(R.Candidates(player, kind)) do
+            local upper
+            if inside then upper = player.level < r.hi else upper = player.level <= r.hi end
+            local fits = r.lo <= player.level and upper
+            if fits then
+                fallback = fallback or r
+                if not R.Evaluate(r.id).finished then
+                    -- Vorgänger zuerst: führt eine noch unfertige Route in diese hinein und passt dein
+                    -- Level noch in ihren Bereich, spielst du erst die zu Ende. Sonst fehlen dir ihre
+                    -- Level und Quests, und die Folge-Route schickt dich zu viel zu starken Gegnern.
+                    for _, p in ipairs(ns.db.predecessorFirst and R.Candidates(player, kind) or {}) do
+                        if p.id ~= r.id and p.lo <= player.level and player.level <= p.hi then
+                            for _, nx in ipairs(p.nx or {}) do
+                                if nx.id == r.id and ns.Cond.Eval(nx.c, player) and R.OpenQuests(p, player) >= PREDECESSOR_MIN then
+                                    return p
                                 end
                             end
                         end
-                        return r
                     end
+                    return r
                 end
             end
         end
@@ -116,26 +132,65 @@ end
 -------------------------------------------------------------------------------
 -- Auswertung
 -------------------------------------------------------------------------------
-local function LabelIndex(route, label)
+local function LabelIndex(route, label, player)
     route.labels = route.labels or {}
-    if route.labels[label] == nil then
-        route.labels[label] = false
-        -- doppelte Labels: das letzte gilt (wie in der Quelle), sonst endet ein "erledigt mit" zu früh
-        for i, s in ipairs(route.s) do if s.lb == label then route.labels[label] = i end end
+    local list = route.labels[label]
+    if not list then
+        list = {}
+        for i, s in ipairs(route.s) do if s.lb == label then list[#list + 1] = i end end
         -- Label eines Schritts, den der Konverter entfernt hat (andere Inhaltsphase): Verweis der Route
-        if not route.labels[label] and route.la and route.la[label] then route.labels[label] = route.la[label] end
+        if #list == 0 and route.la and route.la[label] then list[1] = route.la[label] end
+        route.labels[label] = list
     end
-    return route.labels[label] or nil
+    -- doppelte Labels: das letzte gilt, sonst endet ein "erledigt mit" zu früh; wie in der Quelle zählen nur
+    -- Schritte, die für diesen Charakter gelten (andere Klasse, Hardcore)
+    for k = #list, 1, -1 do
+        local s = route.s[list[k]]
+        -- "#label X << Dwarf": das Label gilt nur für diese Charaktere
+        local own = s.lbc and s.lb == label and s.lbc[label]
+        if ns.Cond.Eval(s.c, player) and (not own or ns.Cond.Eval(own, player)) then return list[k] end
+    end
+    return list[#list]
 end
 
 -------------------------------------------------------------------------------
 -- Nachholen: Quellen für Questziele aus allen Routen
 -------------------------------------------------------------------------------
-local function FirstGoto(step)
+-- erster Wegpunkt des Schritts, der für den Charakter gilt ("<< Hunter" an der Zeile)
+local function FirstGoto(step, player)
     for _, a in ipairs(step.a) do
-        if a[1] == "goto" then return a end
+        if a[1] == "goto" and ns.Cond.Eval(a.c, player) then return a end
     end
 end
+
+-- Route für diesen Charakter gedacht? Fraktion, Kopfbedingung ("<< Alliance Hunter"), Startgebiet (df)
+local function RouteFits(r, player)
+    local f = FactionLetter(player.faction)
+    return (r.f == f or r.f == "B") and ns.Cond.Eval(r.c, player) and (not r.df or ns.Cond.Eval(r.df, player))
+end
+
+-- Nimmt diese Route Quest q für diesen Charakter irgendwo an? (Schritt und Handlung gelten)
+function R.AcceptsQuest(route, q, player)
+    if not route.accepts then
+        local set = {}
+        for si, s in ipairs(route.s) do
+            for _, a in ipairs(s.a) do
+                if a[1] == "accept" and a.q then
+                    set[a.q] = set[a.q] or {}
+                    table.insert(set[a.q], { si, a.c })
+                end
+            end
+        end
+        route.accepts = set
+    end
+    for _, e in ipairs(route.accepts[q] or {}) do
+        if ns.Cond.Eval(route.s[e[1]].c, player) and ns.Cond.Eval(e[2], player) then return true end
+    end
+    return false
+end
+
+-- Zwischenspeicher der Nachhol-Quellen verwerfen (Routen geändert)
+function R.QuestSourcesReset() sources = nil end
 
 function R.QuestSources(q)
     if not sources then
@@ -146,8 +201,10 @@ function R.QuestSources(q)
                     if (a[1] == "complete" or a[1] == "collect") and a.q then
                         local list = sources[a.q] or {}
                         sources[a.q] = list
-                        if list[#list] == nil or list[#list].route ~= r or list[#list].si ~= si then
-                            list[#list + 1] = { route = r, si = si }
+                        -- je Bedingung ein Eintrag ("<< !Hunter" und "<< Hunter" im selben Schritt)
+                        local last = list[#list]
+                        if last == nil or last.route ~= r or last.si ~= si or last.c ~= a.c then
+                            list[#list + 1] = { route = r, si = si, c = a.c }
                         end
                     end
                 end
@@ -161,13 +218,15 @@ end
 -- Nur Quellen in derselben Zone wie der hängende Schritt: so holst du nach, was am Weg liegt,
 -- statt quer über den Kontinent geschickt zu werden.
 local function CatchUp(q, route, step, player)
-    local here = FirstGoto(step)
+    local here = FirstGoto(step, player)
     local zone = here and here.m
     local best, bestScore
     for _, src in ipairs(R.QuestSources(q)) do
         local s = src.route.s[src.si]
-        local g = FirstGoto(s)
-        if g and zone and g.m == zone and P.Applies(s, player)
+        local g = FirstGoto(s, player)
+        -- nur Routen und Ziel-Handlungen für diesen Charakter (keine Horde-, Jäger- oder Krieger-Schritte)
+        if g and zone and g.m == zone and RouteFits(src.route, player) and ns.Cond.Eval(src.c, player)
+            and not S.ClassicMisfit(src.route, g) and P.Applies(s, player)
             and not P.StepDone(s, player, src.route.id, src.si) then
             local score = 0
             if src.route.k == route.k then score = score + 2 end
@@ -254,7 +313,7 @@ function R.Evaluate(routeId)
     local function PassedOptional(si)
         for j = si + 1, math.min(#steps, si + OPTIONAL_LOOKAHEAD) do
             local s = steps[j]
-            if not s.o and P.Applies(s, player) and Blocking(s) and IsDone(j) and not manual[j]
+            if not P.Optional(s, player) and P.Applies(s, player) and Blocking(s) and IsDone(j) and not manual[j]
                 and QuestEvidence(s) then
                 return true
             end
@@ -313,17 +372,105 @@ function R.Evaluate(routeId)
         return true
     end
 
+    -- Reise-Konzept (docs/KONZEPT-REISE.md 3.1): Ziel statt Anweisung. Wegpunkt des nächsten Arbeitsschritts
+    -- (offene Handlung, die nicht nur Reise ist) innerhalb der nächsten Schritte, sonst nil.
+    local function NextWorkGoal(si)
+        for j = si + 1, math.min(#steps, si + WORK_LOOKAHEAD) do
+            local s = steps[j]
+            if P.Applies(s, player) and not IsDone(j) and not manual[j] and not open[j] then
+                local pending = P.Pending(s, player, route.id, j)
+                if #pending > 0 and not P.OnlyTravel(pending) then
+                    for _, entry in ipairs(P.Actions(s, player)) do
+                        if entry.a[1] == "goto" then return entry.a end
+                    end
+                    return nil
+                end
+            end
+        end
+        return nil
+    end
+
+    -- Reine Reise der Quelle (Flug, Zone, Unterzone, Ruhestein): kein Pflichtschritt, wenn der Reiseplaner zum
+    -- nächsten Arbeitsschritt führt. Er rechnet mit deinem echten Stand (bekannte Flugpunkte, Ruhestein, Fähren)
+    -- statt mit dem Weg, den die Quelle voraussetzt. Ohne Wegpunkt dort oder ohne Fährweg bleibt der Schritt.
+    local planMemo = {} -- Pläne dieser Auswertung je Ziel (mehrere Reise-Schritte vor demselben Ziel)
+    local function PlannerCovers(pending, si)
+        for _, entry in ipairs(pending) do
+            if not PLANNER_TRAVEL[entry.a[1]] then return false end
+        end
+        local function Knows(text)
+            text = type(text) == "string" and text:lower() or ""
+            for _, word in ipairs(TRAVEL_KNOWLEDGE) do
+                if text:find(word, 1, true) then return true end
+            end
+            return false
+        end
+        -- Reisewissen steht im englischen Text; im übersetzten Client liegt er in hEn/tEn (Live.ApplyRouteText)
+        for _, h in ipairs(P.Hints(steps[si], player, true)) do
+            if Knows(h) then return false end
+        end
+        local goal = NextWorkGoal(si)
+        if not goal then return false end
+        local gx, _, gci = S.WorldPoint(goal)
+        local px, _, pci = S.PlayerWorld()
+        if not (gx and px and gci and pci) then return false end
+        if Region(true) ~= Region(false, goal.m) then return false end
+        -- Ziel auf demselben Kontinent: auch der Text der Reise-Handlung kann Wissen tragen ("Take the elevator
+        -- down"). Auf einem anderen Kontinent nennt er meist nur die Fähre, und die kennt der Planer.
+        if gci == pci then
+            for _, entry in ipairs(P.Actions(steps[si], player)) do
+                if Knows(entry.a.tEn or entry.a.t) then return false end
+            end
+        end
+        if gci ~= pci then
+            if planMemo[goal] == nil then planMemo[goal] = ns.Travel and ns.Travel.Plan(goal) or false end
+            local plan = planMemo[goal]
+            if not (plan and plan[1] and plan[1].kind ~= "info") then return false end
+        end
+        return true
+    end
+
+    -- Flugpunkt lernen (offen, unbekannt): nur, wenn der Umweg dorthin höchstens FP_DETOUR Sekunden kostet
+    -- (Entscheidung 2026-11-23); sonst entfällt der Schritt und der Weg führt direkt zur Arbeit.
+    local function FpDetourTooBig(pending, si)
+        for _, entry in ipairs(pending) do
+            if entry.a[1] ~= "fp" then return false end
+        end
+        local fm
+        for _, entry in ipairs(P.Actions(steps[si], player)) do
+            if entry.a[1] == "goto" then fm = entry.a end
+        end
+        local goal = NextWorkGoal(si)
+        if not (fm and goal) then return false end
+        local fx, fy, fci = S.WorldPoint(fm)
+        local gx, gy, gci = S.WorldPoint(goal)
+        local px, py, pci = S.PlayerWorld()
+        if not (fx and gx and px) or fci ~= pci or gci ~= pci then return false end
+        -- Laufzeit wie im Reiseplaner (deine Geschwindigkeit, beritten schneller)
+        local walk = ns.Travel and ns.Travel.WalkTime
+        if not walk then return false end
+        return walk(pci, px, py, fx, fy) + walk(pci, fx, fy, gx, gy) - walk(pci, px, py, gx, gy) > FP_DETOUR
+    end
+
     -- Zurückgestellte Abgaben: erledigt -> vergessen; jetzt abgebbar -> anzeigen; sonst weiter warten.
     for si, q in pairs(open) do
         local s = steps[si]
         -- abgebrochen (weder im Log noch abgegeben): die Abgabe gibt es nicht mehr, auch nicht eine
         -- Folge-Annahme im selben Schritt
         local abandoned = type(q) == "number" and not S.OnQuest(q) and not S.TurnedIn(q)
-        if not s or IsDone(si) or abandoned then
+        -- gilt der Schritt nur gerade nicht (Überspring-Bedingung wie zoneskip) und die Quest ist noch im Log:
+        -- weiter merken statt vergessen (Audit H6); sonst ginge die Abgabe verloren
+        local paused = s and type(q) == "number" and S.OnQuest(q) and not P.Applies(s, player)
+        if paused then
+            view.waiting = view.waiting + 1
+        elseif not s or IsDone(si) or abandoned then
             if ready and active then open[si] = nil end
         else
             local pending = P.Pending(s, player, route.id, si)
-            if P.WaitsOnQuest(pending) then
+            local waiting, unknown = P.WaitsOnQuest(pending)
+            if unknown then
+                view.waiting = view.waiting + 1 -- Questziele laden noch: nichts parken oder als abgebbar zeigen
+            elseif waiting then
                 view.waiting = view.waiting + 1
             else
                 view.open[#view.open + 1] = si
@@ -342,22 +489,31 @@ function R.Evaluate(routeId)
             local s = r and r.s[c.si]
             -- Die aktive Route gibt dieselbe Quest selbst noch ab (Abgabe ab ihrem Zeiger): nur ausblenden, nicht
             -- löschen; liegt ihre Abgabe schon dahinter, zeigt die Mitnahme sie weiter
-            local own = c.q and R.HasTurnin(route, c.q)
+            local own = c.q and R.HasTurnin(route, c.q, player)
             local covered = own and own >= (ns.cdb.pointer[route.id] or 1)
             -- oder die Route hat dieselbe Abgabe selbst zurückgestellt: nicht doppelt zeigen
             if own and not covered then
                 for _, q in pairs(open) do if q == c.q then covered = true end end
             end
+            -- gilt der Schritt nur gerade nicht, die Quest ist aber im Log: weiter mitnehmen (Audit H6)
+            local applies = s and P.Applies(s, player)
+            local paused = s and not applies and c.q and S.OnQuest(c.q)
             local drop = not s
                 or (c.q and not S.OnQuest(c.q) and not S.TurnedIn(c.q))
-                or not P.Applies(s, player) or P.StepDone(s, player, r.id, c.si)
+                or (not applies and not paused) or (applies and P.StepDone(s, player, r.id, c.si))
             if drop then
                 if not ready then keep[#keep + 1] = c end
+            elseif paused then
+                keep[#keep + 1] = c
+                view.waiting = view.waiting + 1
             elseif covered then
                 keep[#keep + 1] = c
             else
                 keep[#keep + 1] = c
-                if P.WaitsOnQuest(P.Pending(s, player, r.id, c.si)) then
+                local waiting, unknown = P.WaitsOnQuest(P.Pending(s, player, r.id, c.si))
+                if unknown then
+                    view.waiting = view.waiting + 1
+                elseif waiting then
                     view.waiting = view.waiting + 1
                 else
                     view.carried[#view.carried + 1] = { route = r, si = c.si }
@@ -382,7 +538,7 @@ function R.Evaluate(routeId)
             if s and si < start and not manual[si] and not open[si] and P.Applies(s, player) then
                 if Blocking(s) then
                     if not IsDone(si) and #P.Pending(s, player, route.id, si) > 0 then
-                        if s.cw then view.with[#view.with + 1] = si
+                        if P.Cw(s, player) then view.with[#view.with + 1] = si
                         elseif s.st then view.sticky[#view.sticky + 1] = si end
                     end
                 else
@@ -406,18 +562,25 @@ function R.Evaluate(routeId)
         elseif P.Applies(s, player) then
             if Blocking(s) then
                 local pending = (not IsDone(si)) and P.Pending(s, player, route.id, si) or nil
-                local waitsOn = pending and P.WaitsOnQuest(pending)
+                local waitsOn, unknown
+                if pending then waitsOn, unknown = P.WaitsOnQuest(pending) end
                 if not pending then
                     view.lead = {}
-                elseif s.cw then
+                elseif unknown then
+                    -- Unbekannte Zieltexte dürfen weder übersprungen noch zurückgestellt werden.
+                    view.main = si
+                    break
+                elseif P.Cw(s, player) then
                     view.with[#view.with + 1] = si
                 elseif s.st then
                     view.sticky[#view.sticky + 1] = si
-                elseif s.o and PassedOptional(si) then
+                elseif P.Optional(s, player) and PassedOptional(si) then
                     -- verpasst, weiter
                     view.lead = {}
-                elseif P.OnlyTravel(pending) and (Overtaken(si) or TravelLeadsNowhere(si)) then
-                    -- schon am Ziel der Reise oder Reise ohne Quest dahinter, weiter
+                elseif P.OnlyTravel(pending) and (Overtaken(si) or TravelLeadsNowhere(si)
+                    or PlannerCovers(pending, si) or FpDetourTooBig(pending, si)) then
+                    -- schon am Ziel der Reise, Reise ohne Quest dahinter, der Reiseplaner führt zur Arbeit oder der
+                    -- Flugpunkt liegt zu weit ab: weiter
                     view.lead = {}
                 elseif ready and not chain and P.ChainNotStarted(s, player, pending) then
                     -- Folgequest einer Reihe, die du nie angefangen hast: gibt es nicht, weiter
@@ -458,8 +621,10 @@ function R.Evaluate(routeId)
     if view.main then
         local keep = {}
         for _, si in ipairs(view.with) do
-            local cw = steps[si].cw
-            local target = cw == "next" and si + 1 or LabelIndex(route, cw)
+            local cw = P.Cw(steps[si], player)
+            local target = cw == "next" and si + 1 or LabelIndex(route, cw, player)
+            -- kein geltendes Ziel: der nächste geltende Schritt danach zählt
+            while target and steps[target] and not ns.Cond.Eval(steps[target].c, player) do target = target + 1 end
             if not target or target >= view.main then keep[#keep + 1] = si end
         end
         view.with = keep
@@ -524,6 +689,28 @@ function R.CheckVersions()
     return reset
 end
 
+-- Gemerkte Route, die es nicht mehr gibt: Die Classic-Doppel (IDs mit "~2") sind seit 2026-11-29 aus den
+-- Daten entfernt. Steht ein Charakter auf einer, geht es mit der Forever-Fassung gleichen Namens weiter
+-- (ohne deren Schrittstand zu ändern); fehlt auch die, wählt die Auswertung eine passende Route.
+-- Liefert die Anzahl umgestellter Verweise.
+function R.MigrateRouteIds()
+    local cdb = ns.cdb
+    if not cdb then return 0 end
+    local moved = 0
+    for _, key in ipairs({ "route", "returnRoute" }) do
+        local id = cdb[key]
+        if type(id) == "string" and not R.Get(id) then
+            local base = id:match("^(.-)~%d+$")
+            if base and R.Get(base) then
+                cdb[key] = base
+                moved = moved + 1
+            end
+        end
+    end
+    if cdb.returnRoute and cdb.returnRoute == cdb.route then cdb.returnRoute = nil end
+    return moved
+end
+
 -- Zurückgestellte Abgaben einer Route in die Mitnahme-Liste verschieben (Routenwechsel): sie erscheinen
 -- in jeder folgenden Route, sobald die Quest fertig ist, bis sie abgegeben oder verschwunden sind.
 function R.CarryOpen(fromId)
@@ -541,17 +728,27 @@ function R.CarryOpen(fromId)
 end
 
 -- Enthält die Route eine Abgabe dieser Quest? Liefert den letzten Schritt mit dieser Abgabe oder nil.
-function R.HasTurnin(route, q)
+function R.HasTurnin(route, q, player)
+    player = player or S.Player()
     if not route.turnins then
         local set = {}
         for si, s in ipairs(route.s) do
             for _, a in ipairs(s.a) do
-                if a[1] == "turnin" and a.q then set[a.q] = si end
+                if a[1] == "turnin" and a.q then
+                    set[a.q] = set[a.q] or {}
+                    table.insert(set[a.q], { si, a.c })
+                end
             end
         end
         route.turnins = set
     end
-    return route.turnins[q]
+    -- letzte Abgabe, deren Schritt und Handlung für diesen Charakter gelten
+    local list = route.turnins[q]
+    for k = #(list or {}), 1, -1 do
+        local si, c = list[k][1], list[k][2]
+        if ns.Cond.Eval(route.s[si].c, player) and ns.Cond.Eval(c, player) then return si end
+    end
+    return nil
 end
 
 function R.Load(id)
@@ -633,9 +830,13 @@ function R.DisplayName(route)
     return route.n
 end
 
--- Dungeons mit Quest-Vorbereitung für diesen Charakter: Forever-eigene Liste (ohne Classic-Doppel),
--- nur mit mindestens einer Quest, in Reihenfolge der Quelle. Je Eintrag: route, name, range (grobe Stufe
--- laut Quelle), total (Quests der Vorbereitung), done (abgegeben), active (im Questlog).
+-- Dungeons mit Quest-Vorbereitung für diesen Charakter: Forever-eigene Liste, nur mit mindestens einer
+-- Quest, in Reihenfolge der Quelle. Je Eintrag: route, name, range (grobe Stufe laut Quelle), total (Quests
+-- der Vorbereitung), done (abgegeben), active (im Questlog), minLevel/maxLevel (Mindestlevel der Quests laut
+-- Daten: ab wann die erste bzw. jede annehmbar ist, nil = unbekannt), openLevel (niedrigstes Mindestlevel der
+-- noch nicht angenommenen Quests), locked (es gibt noch anzunehmende Quests, aber keine davon schon für dein
+-- Level: gerade gibt es für diesen Dungeon nichts zu holen), grey (jede nicht abgegebene Quest ist für dein
+-- Level grau: lohnt kaum noch).
 -- Vorquests eines Schritts erfüllt (.isQuestTurnedIn)? Sonst bietet der Questgeber die Quest nicht an.
 local function PrereqMet(s, player)
     for _, a in ipairs(s.a) do
@@ -653,22 +854,44 @@ function R.DungeonList(player)
     local f = FactionLetter(player.faction)
     local list = {}
     for _, r in ipairs(ns.routes or {}) do
-        if r.k == "dungeonquests" and not r.era and (r.f == f or r.f == "B") and R.Allowed(r, player) then
-            local seen, total, done, active = {}, 0, 0, 0
+        if r.k == "dungeonquests" and (r.f == f or r.f == "B") and R.Allowed(r, player) then
+            local seen, total, done, active, open = {}, 0, 0, 0, 0
+            local minLevel, maxLevel, openLevel, unknown = nil, nil, nil, false
+            -- grau: jede noch nicht abgegebene Quest liegt so weit unter deinem Level, dass sie kaum Erfahrung bringt
+            local range = S.QuestGreenRange()
+            local greyAll, greyKnown = range ~= nil, false
             for _, s in ipairs(r.s) do
                 if ns.Cond.Eval(s.c, player) and PrereqMet(s, player) then
                     for _, a in ipairs(s.a) do
                         if a[1] == "accept" and a.q and not seen[a.q] and ns.Cond.Eval(a.c, player) then
                             seen[a.q] = true
                             total = total + 1
-                            if S.TurnedIn(a.q) then done = done + 1 elseif S.OnQuest(a.q) then active = active + 1 end
+                            local waiting = false
+                            if S.TurnedIn(a.q) then done = done + 1
+                            elseif S.OnQuest(a.q) then active = active + 1
+                            else open, waiting = open + 1, true end
+                            if greyAll and not S.TurnedIn(a.q) then
+                                if a.ql and player.level - a.ql > range then greyKnown = true else greyAll = false end
+                            end
+                            if a.lv then
+                                minLevel = math.min(minLevel or a.lv, a.lv)
+                                maxLevel = math.max(maxLevel or a.lv, a.lv)
+                                if waiting then openLevel = math.min(openLevel or a.lv, a.lv) end
+                            else
+                                unknown = true
+                            end
                         end
                     end
                 end
             end
             if total > 0 then
+                -- ein Level unbekannt: kein "ab Level" behaupten, das vielleicht zu hoch ist
+                if unknown then minLevel, maxLevel, openLevel = nil, nil, nil end
                 list[#list + 1] = { route = r, name = R.DisplayName(r), range = r.sg, total = total, done = done,
-                    active = active, order = tonumber(r.n:match("^(%d+)")) or 999 }
+                    active = active, minLevel = minLevel, maxLevel = maxLevel, openLevel = openLevel,
+                    locked = open > 0 and openLevel ~= nil and player.level < openLevel,
+                    grey = greyAll and greyKnown,
+                    order = tonumber(r.n:match("^(%d+)")) or 999 }
             end
         end
     end
@@ -792,6 +1015,16 @@ function R.AutoSelect(force)
     return nil
 end
 
+-- Abgabe zurückstellen (">" während ein Nachhol-Schritt angezeigt wird, Audit 2026-11-23): die Route geht weiter,
+-- die Abgabe erscheint wieder, sobald die Quest fertig ist. Vorher übersprang ">" die Abgabe ganz.
+function R.Postpone(si, q)
+    local id = ns.cdb.route
+    if not (id and si and q) then return end
+    ns.cdb.open = ns.cdb.open or {}
+    ns.cdb.open[id] = ns.cdb.open[id] or {}
+    ns.cdb.open[id][si] = q
+end
+
 function R.Skip(si)
     local id = ns.cdb.route
     if not id then return end
@@ -858,6 +1091,53 @@ function R.MarkFirst(view, tag)
         end
     end
     return false
+end
+
+-- Eine Landung belegt nur den Flug zum gewählten Knoten. Ohne Ziel (z. B. /reload im Flug)
+-- ist die Marke nur eindeutig, wenn genau eine sichtbare Flughandlung offen ist.
+function R.MarkLanding(view, target)
+    if not (view and view.route) then return 0 end
+    -- leeres Ziel (Hook lieferte weder Knoten-ID noch Namen): wie "kein Ziel", aber einmal melden; ein fehlendes
+    -- Ziel nach /reload im Flug ist normal und wird nicht gemeldet
+    local emptyTarget = target ~= nil and not target.id and (type(target.name) ~= "string" or target.name == "")
+    if emptyTarget then target = nil end
+    local pending = {}
+    local player = S.Player()
+    for _, ref in ipairs(R.Shown(view, false)) do
+        for _, entry in ipairs(P.Pending(ref.route.s[ref.si], player, ref.route.id, ref.si)) do
+            if entry.a[1] == "fly" then
+                pending[#pending + 1] = { ref = ref, entry = entry }
+            end
+        end
+    end
+    if target == nil then
+        if emptyTarget and not ns.emptyFlightTargetSeen then
+            ns.emptyFlightTargetSeen = true
+            ns.emptyFlightTargetDiagnosis = true
+        end
+        ns.lastFlightLanding = { target = "unbekannt", matches = #pending == 1 and 1 or 0 }
+        if #pending ~= 1 then return 0 end
+        local item = pending[1]
+        P.SetMark(item.ref.route.id, item.ref.si, item.entry.i)
+        return 1
+    end
+
+    local flights = ns.Travel and ns.Travel.Flights and ns.Travel.Flights() or {}
+    local node = target.id and flights[target.id]
+    local targetName = node and node.n or target.name
+    local function matches(a)
+        return type(targetName) == "string" and type(a.to) == "string"
+            and targetName:lower():find(a.to:lower(), 1, true) ~= nil
+    end
+    local marked = 0
+    for _, item in ipairs(pending) do
+        if matches(item.entry.a) then
+            P.SetMark(item.ref.route.id, item.ref.si, item.entry.i)
+            marked = marked + 1
+        end
+    end
+    ns.lastFlightLanding = { target = targetName or (target.id and tostring(target.id)) or "unbekannt", matches = marked }
+    return marked
 end
 
 -- Zu welchem NPC gehört ein Wegpunkt? Die Quelle schreibt ".target X" vor oder nach das ".goto" desselben

@@ -191,6 +191,35 @@ Paths.Record(2, 700, 0)
 check("Laufspur: ohne gespeicherte Daten kein Fehler", true)
 
 -------------------------------------------------------------------------------
+-- 5d. Schleifen im Weg (Reise-Konzept Phase 5, Simulator 6-11 Elwynn #387): der Weg läuft zurück fast bis zum
+-- Start und kommt neben dir wieder vorbei -> Schleife herausschneiden, der Pfeil dreht nicht um
+-------------------------------------------------------------------------------
+local loopLine = { { x = -1668, y = -5690 }, { x = -1633, y = -5695 }, { x = -1608, y = -5685 }, { x = -1632, y = -5682 },
+    { x = -1666, y = -5689 }, { x = -1700, y = -5697 }, { x = -2010, y = -5860 } }
+local cut = Paths.CutLoops(loopLine)
+check("Schleife: Rückweg bis zum Start wird herausgeschnitten", #cut == 3 and cut[2].x == -1700,
+    #cut .. " Punkte, zweiter " .. tostring(cut[2] and cut[2].x))
+-- Schleife über eine Strecke: zurück zum Knoten am Start, dann auf derselben Strecke an dir vorbei (nur zwei
+-- Knoten im Netz: Start hinter dir, nächster weit vorn)
+local edgeLoop = Paths.CutLoops({ { x = -1668, y = -5690 }, { x = -1606, y = -5676 }, { x = -1900, y = -5740 },
+    { x = -2010, y = -5860 } })
+local behind = false
+for i = 2, #edgeLoop do if edgeLoop[i].x > -1668 then behind = true end end
+check("Schleife über eine Strecke: kein Punkt hinter dir", not behind and #edgeLoop >= 3,
+    #edgeLoop .. " Punkte, zweiter " .. tostring(edgeLoop[2] and math.floor(edgeLoop[2].x)))
+local bend = { { x = 0, y = 0 }, { x = 100, y = 0 }, { x = 100, y = 60 }, { x = 0, y = 60 }, { x = 0, y = 200 } }
+check("Schleife: Haarnadel mit 60 Yards Abstand bleibt", #Paths.CutLoops(bend) == 5, #Paths.CutLoops(bend) .. " Punkte")
+-- Code-Prüfung 2026-11-23: nötige Umwege mit 15-18 Yards Abstand bleiben (x/y gleich, Höhe unbekannt)
+local serp = Paths.CutLoops({ { x = 0, y = 0 }, { x = 100, y = 0 }, { x = 100, y = 18 }, { x = -100, y = 18 },
+    { x = -100, y = 36 }, { x = 200, y = 36 } })
+check("Schleife: Serpentine mit 18 Yards Kehrenabstand bleibt", #serp == 6, #serp .. " Punkte")
+local bridge2 = Paths.CutLoops({ { x = 0, y = 0 }, { x = 50, y = 0 }, { x = 150, y = 0 }, { x = 150, y = 80 },
+    { x = 50, y = 80 }, { x = 50, y = -200 } })
+check("Schleife: Rampe zur Brücke über dem Weg bleibt", #bridge2 == 6, #bridge2 .. " Punkte")
+local shore = Paths.CutLoops({ { x = 0, y = 0 }, { x = 0, y = 15 }, { x = 300, y = 15 }, { x = 300, y = 0 } })
+check("Schleife: Ufer 15 Yards neben dem Start (Weg führt nach vorn) bleibt", #shore == 4, #shore .. " Punkte")
+
+-------------------------------------------------------------------------------
 -- 6. Kein Netz in der Nähe, anderer Kontinent, Netz nicht fertig
 -------------------------------------------------------------------------------
 Build({ Route(Line(0, 0, 400, 0, 40)) })

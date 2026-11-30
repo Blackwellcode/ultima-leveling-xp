@@ -26,6 +26,9 @@ local DIRECT = 120      -- Yards: bis zu dieser Luftlinie wird direkt gelaufen
 local SIMPLIFY = 12     -- Yards: Zacken der aufgezeichneten Wege bis zu dieser Abweichung glätten
 local SPACING = 35      -- Yards: Abstand der Wegpunkte (Punkte auf der Karte)
 local GREED = 1.3       -- Gewicht der Restentfernung: Suche läuft zielstrebig, Weg höchstens wenig länger
+local BACK_PENALTY = 2  -- Aufschlag je Yard, den ein Einstieg ins Netz weiter vom Ziel liegt als du
+local LOOP_CUT = 20     -- Yards: führt der Weg so nah an deinem Standort vorbei, ist das davor eine Schleife ...
+local LOOP_BEHIND = 10  -- Yards: ... aber nur, wenn sie hinter dich führt (so viel weiter vom Ziel als du)
 local MAX_VISITS = 4000 -- Obergrenze je Suche, damit eine Neuberechnung nie ruckelt (sonst Luftlinie)
 local TELEPORT = { fly = true, hs = true, zone = true, home = true }
 
@@ -190,7 +193,8 @@ local function BuildAll(batch)
                 if TELEPORT[a[1]] then
                     prev = nil
                 elseif a[1] == "goto" then
-                    local x, y, ci = S.WorldPoint(a)
+                    local x, y, ci
+                    if S.ClassicMisfit(route, a) then prev = nil else x, y, ci = S.WorldPoint(a) end
                     if x and ci then
                         local node = NodeAt(Graph(ci), x, y)
                         if prev and prevCi == ci and Dist(prev.x, prev.y, x, y) <= MAX_EDGE then Link(prev, node) end
@@ -364,6 +368,45 @@ local function Simplify(list, eps)
     return out
 end
 
+-- Schleifen herausschneiden: kommt der Weg später höchstens LOOP_CUT neben einem früheren Punkt (oder deinem
+-- Standort) vorbei, ist alles dazwischen ein Umweg hin und zurück. Ohne das dreht der Pfeil nach einer
+-- Neuberechnung um (Simulator 6-11 Elwynn #387: zurück fast bis zum Start, dann neben dir wieder vorbei).
+-- Liegt der Punkt auf einer späteren Strecke (nicht nur an ihren Knoten), wird bis zum nächsten Punkt dieser Strecke
+-- abgekürzt: im Netz gibt es oft nur einen Knoten hinter dir und einen weit vorn, die Strecke führt an dir vorbei.
+local function Nearest(px, py, ax, ay, bx, by)
+    local dx, dy = bx - ax, by - ay
+    local len2 = dx * dx + dy * dy
+    local t = len2 > 0 and math.max(0, math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2)) or 0
+    return ax + t * dx, ay + t * dy
+end
+local function CutLoops(list)
+    -- nur ab deinem Standort (Punkt 1) und nur, wenn der weggeschnittene Teil hinter dich führt (weiter vom Ziel
+    -- als du): Serpentinen, Rampen zu Brücken, Ufer und Höhlen liegen oft dicht beieinander, ohne Schleife zu sein
+    -- (die Höhe kennt das Netz nicht)
+    local p, goal = list[1], list[#list]
+    if not p or #list < 3 then return list end
+    local here = Dist(p.x, p.y, goal.x, goal.y)
+    for j = #list - 1, 2, -1 do
+        local a, b = list[j], list[j + 1]
+        local qx, qy = Nearest(p.x, p.y, a.x, a.y, b.x, b.y)
+        if Dist(p.x, p.y, qx, qy) <= LOOP_CUT then
+            local behind = false
+            for k = 2, j do
+                if Dist(list[k].x, list[k].y, goal.x, goal.y) > here + LOOP_BEHIND then behind = true break end
+            end
+            if behind then
+                for _ = 2, j do table.remove(list, 2) end
+                if Dist(qx, qy, b.x, b.y) > 1 and Dist(qx, qy, p.x, p.y) > 1 then
+                    table.insert(list, 2, { x = qx, y = qy })
+                end
+            end
+            break
+        end
+    end
+    return list
+end
+Paths.CutLoops = CutLoops
+
 -- Gleichmäßige Wegpunkte im Abstand "step" entlang des Linienzugs (ohne den Startpunkt)
 local function Resample(list, step)
     local out = {}
@@ -383,15 +426,16 @@ local function Resample(list, step)
 end
 
 -- Weg von (px, py) nach (tx, ty) auf Kontinent ci als Liste von Punkten { x, y, ci, w = true }, dazu
--- seine Länge. nil, wenn das Netz noch nicht fertig ist, kein Weg existiert oder die Luftlinie besser ist.
+-- seine Länge. Sonst nil, nil und der Grund: "direct" (die Luftlinie ist bewusst besser: kurz, Umweg zu groß, Gelände
+-- begangen, Weg praktisch gerade) oder "none" (Netz nicht fertig, kein Netz in der Nähe, kein Weg gefunden).
 function Paths.Find(ci, px, py, tx, ty)
-    if not ready then return nil end
+    if not ready then return nil, nil, "none" end
     local g = graph[ci]
-    if not g then return nil end
+    if not g then return nil, nil, "none" end
     local direct = Dist(px, py, tx, ty)
-    if direct <= DIRECT then return nil end
+    if direct <= DIRECT then return nil, nil, "direct" end
     local starts, goals = Nearby(g, px, py), Nearby(g, tx, ty)
-    if #starts == 0 or #goals == 0 then return nil end
+    if #starts == 0 or #goals == 0 then return nil, nil, "none" end
 
     -- Ausstieg: Restweg vom Netzpunkt bis zum Ziel
     local exit = {}
@@ -399,11 +443,15 @@ function Paths.Find(ci, px, py, tx, ty)
     local GOAL = { x = tx, y = ty }
 
     local open, gScore, came, closed = {}, {}, {}, {}
+    -- Einstieg hinter dir (weiter vom Ziel als du): Aufschlag, sonst dreht der Pfeil nach einer Neuberechnung um,
+    -- nur weil der Weg über einen Punkt hinter dir minimal kürzer ist. Die gemeldete Länge bleibt ohne Aufschlag.
+    local penalty = {}
     for _, c in ipairs(starts) do
         local node, d = c[1], c[2]
-        if not gScore[node] or d < gScore[node] then
-            gScore[node] = d
-            Push(open, node, d + GREED * Dist(node.x, node.y, tx, ty))
+        local back = math.max(0, Dist(node.x, node.y, tx, ty) - direct) * BACK_PENALTY
+        if not gScore[node] or d + back < gScore[node] then
+            gScore[node], penalty[node] = d + back, back
+            Push(open, node, d + back + GREED * Dist(node.x, node.y, tx, ty))
         end
     end
     local visits = 0
@@ -433,7 +481,14 @@ function Paths.Find(ci, px, py, tx, ty)
         end
     end
     local length = gScore[GOAL]
-    if not length or length > DETOUR * direct + DETOUR_ADD then return nil end
+    if length then
+        -- Aufschlag des Einstiegs wieder abziehen: die Länge ist der echte Weg
+        local first = came[GOAL]
+        while first and came[first] do first = came[first] end
+        length = length - (first and penalty[first] or 0)
+    end
+    if not length then return nil, nil, "none" end
+    if length > DETOUR * direct + DETOUR_ADD then return nil, nil, "direct" end
     -- Begangenes Gelände: ein Bogen des Netzes ist dort kein nötiger Umweg
     if length > OPEN_DETOUR * direct then
         -- Korridor: Knoten höchstens COVER neben dem gefundenen Weg (Spieler, Netzpunkte, Ziel)
@@ -456,7 +511,7 @@ function Paths.Find(ci, px, py, tx, ty)
             end
             return v
         end
-        if Covered(g, px, py, tx, ty, InCorridor, COVER_SHARE) >= COVER_SHARE then return nil end
+        if Covered(g, px, py, tx, ty, InCorridor, COVER_SHARE) >= COVER_SHARE then return nil, nil, "direct" end
     end
 
     -- Linienzug: Spieler, Netzpunkte, Ziel; geglättet und gleichmäßig verteilt
@@ -466,9 +521,9 @@ function Paths.Find(ci, px, py, tx, ty)
         node = came[node]
     end
     table.insert(line, 1, { x = px, y = py })
-    line = Simplify(line, SIMPLIFY)
+    line = Simplify(CutLoops(line), SIMPLIFY)
     -- Weg ist nach dem Glätten praktisch gerade: Luftlinie
-    if #line <= 2 then return nil end
+    if #line <= 2 then return nil, nil, "direct" end
 
     local points = {}
     for _, p in ipairs(Resample(line, SPACING)) do

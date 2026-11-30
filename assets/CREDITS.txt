@@ -27,6 +27,17 @@ Ultima Leveling XP - Credits and licenses / Danksagung und Lizenzen
    Die umgewandelten Daten stehen unter derselben Lizenz (CC BY-NC-SA 4.0): Namensnennung,
    keine kommerzielle Nutzung, Weitergabe nur unter gleichen Bedingungen.
 
+   Minimum quest levels and quest levels of the dungeon preparations (fields "lv", "ql") and the
+   quest chains (UltimaLevelingXP\Data\Chains.lua) are game facts taken from QuestieDB for
+   WoW Forever (Questie project, https://github.com/Questie/Questie).
+   Die Mindestlevel und Quest-Level der Dungeon-Quests (Felder "lv", "ql") und die Questreihen
+   (UltimaLevelingXP\Data\Chains.lua) sind Spieldaten aus QuestieDB fuer WoW Forever (Projekt Questie).
+
+   Dungeon pictures are the game's own loading screens, loaded from the game client by
+   file ID; the addon ships no copy of them.
+   Die Dungeon-Bilder sind die Ladebildschirme des Spiels, geladen aus dem Spiel-Client
+   ueber die Datei-ID; das Addon enthaelt keine Kopie davon.
+
 3. Libraries / Bibliotheken (unchanged, in libs\)
    LibStub                - Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel, joshborke; public domain
    CallbackHandler-1.0    - Ace3 Development Team; BSD license

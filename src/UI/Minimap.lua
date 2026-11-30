@@ -37,6 +37,10 @@ ns.On("READY", function()
         end,
     })
     icon:Register(ns.NAME, launcher, ns.db.minimap)
+    -- Das Symbol öffnet die Routenwahl (Mittelklick): ein Klick darauf zählt für "Klick daneben" als drinnen
+    function ns.MinimapButton()
+        return icon.GetMinimapButton and icon:GetMinimapButton(ns.NAME) or nil
+    end
     function ns.ApplyMinimapButton()
         if ns.db.minimap.hide then icon:Hide(ns.NAME) else icon:Show(ns.NAME) end
     end

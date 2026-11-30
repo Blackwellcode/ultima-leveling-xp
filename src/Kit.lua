@@ -278,6 +278,27 @@ function U.FadeIn(frame, duration)
     return function() group:Stop(); group:Play() end
 end
 
+-- Aufklapp-Fenster schließen, sobald irgendwo anders hingeklickt wird. GLOBAL_MOUSE_DOWN meldet jeden Klick,
+-- ohne ihn abzufangen: der Klick wirkt weiter dort, wo er hinging (Spielwelt, anderes Fenster). Das Ereignis
+-- gilt nur, solange das Fenster offen ist. inside() liefert Frames, die als "drinnen" zählen (der Knopf, der
+-- das Fenster öffnet: sonst schlösse der Klick auf ihn das Fenster, und sein OnClick öffnete es gleich wieder).
+-- Kennt der Client das Ereignis nicht, bleibt es bei Escape und dem Knopf (pcall, kein Fehler).
+function U.CloseOnClickOutside(frame, inside)
+    local function Over(f) return f and f.IsShown and f:IsShown() and f.IsMouseOver and f:IsMouseOver() end
+    local function OnEvent(self, event)
+        if event ~= "GLOBAL_MOUSE_DOWN" or not self:IsShown() then return end
+        if Over(self) then return end
+        for _, f in ipairs(inside and inside() or {}) do
+            if Over(f) then return end
+        end
+        self:Hide()
+    end
+    frame:SetScript("OnEvent", function(self, event, ...) U.Guard("ClickOutside", OnEvent, self, event, ...) end)
+    frame:HookScript("OnShow", function(self) pcall(self.RegisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
+    frame:HookScript("OnHide", function(self) pcall(self.UnregisterEvent, self, "GLOBAL_MOUSE_DOWN") end)
+    if frame:IsShown() then pcall(frame.RegisterEvent, frame, "GLOBAL_MOUSE_DOWN") end
+end
+
 -- Icons aus dem 128-px-Paket ohne den eingebrannten Rand.
 function U.Icon(parent, size, layer)
     local t = parent:CreateTexture(nil, layer or "ARTWORK")

@@ -9,13 +9,12 @@ local L = ns.L
 
 local DOCK_RADIUS = 15        -- Yards: Hafen erreicht
 local DOCK_MEMORY = 150       -- Sekunden nach dem Verlassen des Stegs: Überfahrt bis zum Ladebildschirm
-local RIDE_COST = 600         -- Yards-Aequivalent für die Überfahrt, damit kurze Wege zaehlen
 -- Faehren ohne Gegenrichtung in den Daten sind oft Fehleintraege ("Schiff nach X" mitten im Land).
--- Sie bleiben moeglich (z. B. Zeppeline der Horde), zaehlen aber deutlich teurer.
-local NO_RETURN_PENALTY = 3000
+-- Sie bleiben moeglich (z. B. Zeppeline der Horde), zaehlen aber deutlich teurer (NO_RETURN_TIME unten).
 local KIND_NAME = { boat = "Boat", zeppelin = "Zeppelin", tram = "Tram" } -- Schlüssel für ns.L
 
 local docks -- vorbereitete Faehren mit Weltpunkt und Kontinenten
+local GUESS_SPREAD = 300 -- Yards: so nah liegen alle Häfen einer Zielzone, damit einer als Ankunft geschätzt wird
 
 local docksFaction
 local function Prepare()
@@ -26,16 +25,43 @@ local function Prepare()
     for _, t in ipairs(UltimaTravelData or ns.travelData or {}) do
         local x, y, ci = S.WorldPoint(t)
         local destCi = S.ZoneContinent(t.dest)
-        if x and ci and destCi and ci ~= destCi and (t.f == nil or t.f == "B" or t.f == own) then
+        -- auch Verbindungen auf demselben Kontinent (Zeppelin Tirisfal -> Grom'gol, Tiefenbahn Stormwind ->
+        -- Ironforge); der Planer nimmt sie dort nur mit deutlicher Ersparnis (SAME_CI_FERRY_SAVING)
+        if x and ci and destCi and (t.f == nil or t.f == "B" or t.f == own) then
             docks[#docks + 1] = { t = t, x = x, y = y, ci = ci, destCi = destCi }
         end
     end
-    -- Ankunftshafen: Faehre in der Zielzone, die zurück in die Abfahrtszone faehrt
+    -- Ankunftshafen: Faehre in der Zielzone, die zurück in die Abfahrtszone faehrt. Derselbe Hafen steht oft
+    -- mehrfach in den Daten (Weltkoordinaten und Zonen-Prozent): Weltkoordinaten haben Vorrang, sie sind genauer.
+    local function Better(cand, cur) return not cur or (cand.t.w and not cur.t.w) end
     for _, d in ipairs(docks) do
         for _, back in ipairs(docks) do
-            if back.t.m == d.t.dest and back.t.dest == d.t.m and back.t.kind == d.t.kind then
+            if back.t.m == d.t.dest and back.t.dest == d.t.m and back.t.kind == d.t.kind and Better(back, d.arrival) then
                 d.arrival = back
-                break
+            end
+        end
+        -- ohne Rückfahrt in den Daten: ein Hafen derselben Art in der Zielzone ist derselbe Steg oder Turm
+        -- (Grom'gol: der Zeppelin nach Durotar fehlt, der nach Tirisfal fährt am selben Turm ab). Nur wenn alle
+        -- solchen Häfen der Zielzone nah beieinander liegen (ein Hafenort), und als Schätzung mit Aufschlag
+        -- (arrivalGuess), damit Fehleinträge ohne Rückfahrt teurer bleiben.
+        if not d.arrival then
+            local same = {}
+            for _, other in ipairs(docks) do
+                if other.t.m == d.t.dest and other.t.kind == d.t.kind and other.ci == d.destCi then
+                    same[#same + 1] = other
+                end
+            end
+            local onePlace = #same > 0
+            for i = 1, #same do
+                for j = i + 1, #same do
+                    local dx, dy = same[i].x - same[j].x, same[i].y - same[j].y
+                    if dx * dx + dy * dy > GUESS_SPREAD * GUESS_SPREAD then onePlace = false end
+                end
+            end
+            if onePlace then
+                local guess
+                for _, other in ipairs(same) do if Better(other, guess) then guess = other end end
+                d.arrival, d.arrivalGuess = guess, true
             end
         end
     end
@@ -70,6 +96,7 @@ end
 local function WalkTime(ci, ax, ay, bx, by)
     return (S.WorldDistance(ci, ax, ay, bx, by) or 1e9) * WALK_DETOUR / Speed()
 end
+T.WalkTime = WalkTime -- auch für den Runner (Umweg zu einem Flugpunkt)
 
 function T.Flights()
     local letter = UnitFactionGroup("player") == "Alliance" and "A" or "H"
@@ -101,84 +128,244 @@ local function HearthNode(flights)
     return nil
 end
 
-function T.PlanLocal(a, px, py, ci, tx, ty)
-    T.flyTarget, T.flyTargetId = nil, nil
-    if not ns.KnowsTaxi or not ns.db.travel.flights then return nil end
-    local MIN_SAVING = ns.db.travel.minSaving
-    local flights = T.Flights()
-    local walk = WalkTime(ci, px, py, tx, ty)
-    if walk < MIN_SAVING then return nil end -- nah genug, nichts zu planen
+-------------------------------------------------------------------------------
+-- Reiseplaner v2 (docs/KONZEPT-REISE.md, Abschnitt 3.2): ein Graph, Kosten in Sekunden.
+-- Knoten: du, das Ziel, deine bekannten Flugpunkte, Häfen (Abfahrt und Ankunft) deiner Fraktion.
+-- Kanten: zu Fuß/reitend zwischen allen Knoten eines Kontinents, Flug zwischen bekannten Flugpunkten (Umsteigen
+-- ohne neuen Aufwand), Ruhestein zu seinem Flugpunkt, Fähre von Abfahrt zu Ankunft (auch zwischen Kontinenten).
+-- Ein Dijkstra über alles; so entstehen auch Kombinationen (Flug zum Hafen, Schiff, Flug auf dem anderen
+-- Kontinent). Auf einem Kontinent gilt ein Plan nur, wenn er deutlich schneller ist als laufen.
+-------------------------------------------------------------------------------
+local RIDE_TIME = 180         -- Sekunden: Warten auf die Fähre und Überfahrt (Mittelwert, nicht gemessen)
+local NO_RETURN_TIME = 430    -- Sekunden Aufschlag für Fähren ohne Gegenhafen in den Daten (Ankunft unsicher)
+local GUESS_TIME = 120        -- Sekunden Aufschlag, wenn die Ankunft nur geschätzt ist (Hafen gleicher Art im Zielort)
+local HEARTH_MIN_SAVING = 300 -- Ruhestein nur, wenn er gegenüber dem besten Plan ohne ihn so viel spart (Abklingzeit 1 h)
+local SAME_CI_FERRY_SAVING = 300 -- Fähre auf demselben Kontinent nur mit so viel Ersparnis (Fahrzeit nur geschätzt)
 
-    -- Kürzeste Zeit zu jedem bekannten Flugpunkt: zu Fuß vom Spieler, dann über Flugverbindungen
-    local dist, prev, via, open = {}, {}, {}, {}
+-- Knoten des Graphen für diese Suche
+local function Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
+    local nodes = {}
+    local start = { kind = "start", x = px, y = py, ci = pci }
+    local goal = { kind = "goal", x = tx, y = ty, ci = tci }
+    nodes[#nodes + 1] = start
+    nodes[#nodes + 1] = goal
+    local flights = T.Flights()
+    local fpNode = {}
     for id, node in pairs(flights) do
-        if node.ci == ci and ns.KnowsNode(id, node) then
-            dist[id] = WalkTime(ci, px, py, node.x, node.y)
-            via[id] = "walk"
-            open[id] = true
+        if ns.KnowsNode(id, node) and ns.db.travel.flights then
+            local n = { kind = "fp", id = id, x = node.x, y = node.y, ci = node.ci }
+            nodes[#nodes + 1] = n
+            fpNode[id] = n
         end
     end
-    local hearth = HearthReady() and HearthNode(flights) or nil
-    if hearth and flights[hearth].ci == ci and (not dist[hearth] or HEARTH_COST < dist[hearth]) then
-        dist[hearth], via[hearth], open[hearth] = HEARTH_COST, "hearth", true
+    for _, d in ipairs(useDocks and Prepare() or {}) do
+        local dep = { kind = "dock", dock = d, x = d.x, y = d.y, ci = d.ci }
+        local ax, ay, aci
+        if d.arrival then
+            ax, ay, aci = d.arrival.x, d.arrival.y, d.arrival.ci
+        else
+            ax, ay, aci = S.WorldPoint({ m = d.t.dest, x = 50, y = 50 })
+        end
+        if ax and aci then
+            dep.arr = { kind = "arrival", dock = d, x = ax, y = ay, ci = aci }
+            nodes[#nodes + 1] = dep
+            nodes[#nodes + 1] = dep.arr
+        end
     end
-    while next(open) do
+    -- Ruhestein gehört zur Option "Flüge und Ruhestein vorschlagen" (travel.flights)
+    local hearth = useHearth and ns.db.travel.flights and HearthReady() and HearthNode(flights) or nil
+    -- Ruhestein ohne bekannten Flugpunkt am Ort: eigener Landeknoten an dessen Position
+    local hearthNode
+    if hearth then
+        hearthNode = fpNode[hearth]
+        if not hearthNode then
+            local node = flights[hearth]
+            hearthNode = { kind = "land", id = hearth, x = node.x, y = node.y, ci = node.ci }
+            nodes[#nodes + 1] = hearthNode
+        end
+    end
+    return nodes, start, goal, fpNode, hearthNode
+end
+
+-- Dijkstra über den Graphen. Liefert Zeit bis zum Ziel und die Kette (Knoten mit Ankunftsart via).
+local function Search(nodes, start, goal, hearthNode, fromArrival)
+    local flights = T.Flights()
+    local dist, prev, via, done = {}, {}, {}, {}
+    local origin = fromArrival or start
+    dist[origin] = 0
+    while true do
         local best
-        for id in pairs(open) do
-            if not best or dist[id] < dist[best] then best = id end
+        for _, n in ipairs(nodes) do
+            if dist[n] and not done[n] and (not best or dist[n] < dist[best]) then best = n end
         end
-        open[best] = nil
-        for dest, seconds in pairs(flights[best].t) do
-            local node = flights[dest]
-            if node and ns.KnowsNode(dest, node) then
-                -- Umsteigen ist ein durchgehender Flug: der Aufwand fürs Abheben zählt nur einmal
-                local d = dist[best] + seconds + (via[best] == "fly" and 0 or TAXI_OVERHEAD)
-                if not dist[dest] or d < dist[dest] then
-                    dist[dest], prev[dest], via[dest], open[dest] = d, best, "fly", true
-                end
+        if not best or best == goal then break end
+        done[best] = true
+        local function Relax(n, cost, how)
+            local d = dist[best] + cost
+            if not dist[n] or d < dist[n] then dist[n], prev[n], via[n] = d, best, how end
+        end
+        -- zu Fuß zu jedem Knoten desselben Kontinents (Ankunftsknoten erreicht man nur mit der Fähre)
+        for _, n in ipairs(nodes) do
+            if n ~= best and n.kind ~= "arrival" and n.kind ~= "start" and n.ci == best.ci then
+                Relax(n, WalkTime(best.ci, best.x, best.y, n.x, n.y), "walk")
             end
         end
-    end
-
-    local bestEnd, bestTime
-    for id, d in pairs(dist) do
-        local node = flights[id]
-        if node.ci == ci then
-            local total = d + WalkTime(ci, node.x, node.y, tx, ty)
-            if not bestTime or total < bestTime then bestEnd, bestTime = id, total end
+        if best.kind == "fp" then
+            for dest, seconds in pairs(flights[best.id].t) do
+                local n
+                for _, m in ipairs(nodes) do if m.kind == "fp" and m.id == dest then n = m break end end
+                if n then Relax(n, seconds + (via[best] == "fly" and 0 or TAXI_OVERHEAD), "fly") end
+            end
+        end
+        if best == start and hearthNode then Relax(hearthNode, HEARTH_COST, "hearth") end
+        if best.kind == "dock" and best.arr then
+            local extra = not best.dock.arrival and NO_RETURN_TIME or best.dock.arrivalGuess and GUESS_TIME or 0
+            Relax(best.arr, RIDE_TIME + extra, "ride")
         end
     end
-    if not bestEnd or walk - bestTime < math.max(MIN_SAVING, walk * MIN_SAVING_SHARE) then return nil end
-
-    -- Kette zurückverfolgen: erster Flugpunkt und wie man ihn erreicht
-    local first = bestEnd
-    while prev[first] do first = prev[first] end
-    local target = ZoneName(a.m, a.z)
-    local saved = math.floor((walk - bestTime) / 60 + 0.5)
-    local tail = { kind = "info", text = ns.F("Continue to your destination in %s", target), done = false, icon = "goto",
-        sub = ns.F("saves about %d min", saved) }
-    if via[first] == "hearth" then
-        local legs = { { kind = "ride", text = L["Use your Hearthstone"], sub = flights[first].n, done = false, icon = "home" } }
-        -- Ruhestein, dann weiter per Flug: die Ersparnis oben rechnet den Flug mit, also gehört er dazu
-        if first ~= bestEnd then
-            T.flyTarget, T.flyTargetId = flights[bestEnd].n, bestEnd
-            legs[#legs + 1] = { kind = "ride", text = ns.F("Fly to %s", flights[bestEnd].n), done = false, icon = "fly" }
-        end
-        legs[#legs + 1] = tail
-        return legs
+    if not dist[goal] then return nil end
+    local chain, n = {}, goal
+    while n do
+        table.insert(chain, 1, { node = n, via = via[n] })
+        n = prev[n]
     end
-    if first == bestEnd then return nil end -- nur zu einem Flugpunkt laufen bringt nichts
-    local from, dest = flights[first], flights[bestEnd]
-    local toMaster = S.WorldDistance(ci, px, py, from.x, from.y) or 0
-    T.flyTarget, T.flyTargetId = dest.n, bestEnd
-    return {
-        { kind = "goto", text = ns.F("To the flight master: %s", from.n),
-          point = { m = a.m, x = from.x, y = from.y, w = true, ci = ci, r = T.FLIGHT_RADIUS },
-          done = toMaster <= T.FLIGHT_RADIUS, icon = "fly" },
-        { kind = "ride", text = ns.F("Fly to %s", dest.n), done = false, icon = "fly" },
-        tail,
-    }
+    return dist[goal], chain
 end
+
+-- Kette in Etappen für Panel und Pfeil übersetzen. firstDone: erste Etappe ist schon erreicht (am Ort).
+local function Legs(chain, a, px, py, pci, saved)
+    local flights = T.Flights()
+    local legs = {}
+    local firstTransport = true -- bis zur ersten Fähre: Flugziel und Fähre dieses Plans merken
+    local i = 2
+    while i <= #chain do
+        local step, nextStep = chain[i], chain[i + 1]
+        local n = step.node
+        if step.via == "walk" and nextStep and nextStep.via == "fly" and n.kind == "fp" then
+            local node = flights[n.id]
+            local here = chain[i - 1].node
+            legs[#legs + 1] = { kind = "goto", text = ns.F("To the flight master: %s", node.n),
+                point = { m = a.m, x = node.x, y = node.y, w = true, ci = node.ci, r = T.FLIGHT_RADIUS },
+                done = here.kind == "start" and (S.WorldDistance(pci, px, py, node.x, node.y) or 1e9) <= T.FLIGHT_RADIUS,
+                icon = "fly" }
+        elseif step.via == "fly" then
+            -- aufeinanderfolgende Flüge sind ein durchgehender Flug (Umsteigen erledigt der Flugmeister)
+            local last = i
+            while chain[last + 1] and chain[last + 1].via == "fly" do last = last + 1 end
+            local dest = flights[chain[last].node.id]
+            legs[#legs + 1] = { kind = "ride", text = ns.F("Fly to %s", dest.n), done = false, icon = "fly" }
+            -- Flugziel für den Auto-Flug nur auf deinem Kontinent (nach Fähre oder Ruhestein dorthin plant der
+            -- nächste Plan nach der Ankunft neu)
+            if firstTransport and dest.ci == pci then T.flyTarget, T.flyTargetId = dest.n, chain[last].node.id end
+            firstTransport = false
+            i = last
+        elseif step.via == "hearth" then
+            local node = flights[n.id]
+            -- Ruhestein auf deinem Kontinent: ein Flug danach ist noch das Flugziel dieses Plans; auf einen anderen
+            -- Kontinent nicht
+            legs[#legs + 1] = { kind = "ride", text = L["Use your Hearthstone"], sub = node.n, done = false, icon = "home" }
+            if n.ci ~= pci then firstTransport = false end
+        elseif step.via == "walk" and nextStep and nextStep.via == "ride" and n.kind == "dock" then
+            local d = n.dock
+            local name = ns.L[KIND_NAME[d.t.kind] or d.t.kind]
+            local destName = ZoneName(d.t.dest, d.t.destName)
+            local here = chain[i - 1].node
+            local atDock = here.kind == "start" and (S.WorldDistance(pci, px, py, d.x, d.y) or 1e9) <= DOCK_RADIUS
+            legs[#legs + 1] = { kind = "goto", text = ns.F("To the dock: %s to %s", name, destName),
+                sub = ZoneName(d.t.m), point = { m = d.t.m, x = d.x, y = d.y, w = true, ci = d.ci, r = DOCK_RADIUS },
+                done = atDock, icon = d.t.kind }
+        elseif step.via == "ride" then
+            local d = n.dock
+            local name = ns.L[KIND_NAME[d.t.kind] or d.t.kind]
+            legs[#legs + 1] = { kind = "ride", text = ns.F("Take the %s to %s", name, ZoneName(d.t.dest, d.t.destName)),
+                done = false, icon = d.t.kind }
+            T.ferry = T.ferry or d -- erste Fähre des Plans
+            firstTransport = false
+        end
+        i = i + 1
+    end
+    local target = ZoneName(a.m, a.z)
+    legs[#legs + 1] = { kind = "info", text = ns.F("Continue to your destination in %s", target), done = false, icon = "goto",
+        sub = saved and ns.F("saves about %d min", saved) or nil }
+    return legs
+end
+
+-- Einen Plan suchen. Auf demselben Kontinent nil, wenn laufen genügt.
+local function PlanGraph(a, px, py, pci, tx, ty, tci)
+    local sameCi = pci == tci
+    local walk = sameCi and WalkTime(pci, px, py, tx, ty) or nil
+    if sameCi and walk < ns.db.travel.minSaving then return nil end
+    -- Hafen schon erreicht und auf dem Schiff (noch derselbe Kontinent bis zum Ladebildschirm): dieser Hafen
+    -- bleibt erledigt, die Suche beginnt an seiner Ankunft
+    local now = S.Now() or 0
+    local reached = T.dockReached
+    -- verfällt mit dem Ladebildschirm (anderer Kontinent) oder nach DOCK_MEMORY; auch Wege mit Fähre auf demselben
+    -- Kontinent (Theramore -> Menethil -> Auberdine) behalten den erreichten Hafen
+    -- Neues Ziel auf deinem Kontinent: von vorn planen (sonst führte es über einen alten Hafen). Neues Ziel auf
+    -- einem anderen Kontinent (der Schritt springt während der Überfahrt weiter): du bist schon auf dem Schiff.
+    local goalKey = ("%.0f:%.0f:%s"):format(tx, ty, tostring(tci))
+    if reached and (reached.ci ~= pci or now - reached.t > DOCK_MEMORY or (reached.goal ~= goalKey and sameCi)) then
+        reached, T.dockReached = nil, nil
+    end
+    if reached then reached.goal = goalKey end
+
+    local function Run(useHearth, useDocks)
+        local nodes, start, goal, _, hearthNode = Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
+        local fromArrival, dockNode
+        if reached then
+            for _, n in ipairs(nodes) do
+                if n.kind == "dock" and n.dock.t == reached.dock then dockNode = n; fromArrival = n.arr end
+            end
+        end
+        local time, chain = Search(nodes, start, goal, hearthNode, fromArrival)
+        if chain and dockNode then
+            table.insert(chain, 1, { node = dockNode, via = "walk" })
+            table.insert(chain, 1, { node = start })
+            chain[3].via = "ride"
+        end
+        return time, chain
+    end
+    local function Uses(c, how)
+        for _, step in ipairs(c or {}) do if step.via == how then return true end end
+        return false
+    end
+    local time, chain = Run(true, true)
+    -- Fähre auf demselben Kontinent (z. B. hin und zurück über einen anderen) nur mit deutlicher Ersparnis
+    if sameCi and not reached and Uses(chain, "ride") then
+        local landTime, landChain = Run(true, false)
+        if landTime and landTime - time < SAME_CI_FERRY_SAVING then time, chain = landTime, landChain end
+    end
+    if Uses(chain, "hearth") then
+        -- Vergleich ohne Ruhestein mit denselben Fähren wie der gewählte Plan (auf demselben Kontinent nur, wenn er
+        -- selbst eine nimmt)
+        local plainTime, plainChain = Run(false, not sameCi or reached ~= nil or Uses(chain, "ride"))
+        if plainTime and plainTime - time < HEARTH_MIN_SAVING then time, chain = plainTime, plainChain end
+    end
+    if not chain then
+        if sameCi then return nil end
+        return { { kind = "info", text = ns.F("Travel to %s: no ferry connection in the data", ZoneName(a.m, a.z)) } }
+    end
+    -- nur laufen: kein Plan; auf einem Kontinent nur mit deutlicher Ersparnis
+    local transport = false
+    for _, step in ipairs(chain) do if step.via and step.via ~= "walk" then transport = true end end
+    if not transport then return nil end
+    local saved
+    if sameCi then
+        if walk - time < math.max(ns.db.travel.minSaving, walk * MIN_SAVING_SHARE) then return nil end
+        saved = math.floor((walk - time) / 60 + 0.5)
+    end
+    local legs = Legs(chain, a, px, py, pci, saved)
+    -- am Hafen angekommen: merken, damit der Pfeil nach dem Ablegen nicht zurück zum Steg zeigt
+    for _, leg in ipairs(legs) do
+        if leg.kind == "goto" and leg.icon ~= "fly" and leg.done and T.ferry then
+            T.dockReached = { dock = T.ferry.t, ci = pci, t = now, goal = goalKey }
+        end
+        if leg.kind ~= "goto" then break end
+    end
+    if reached then legs[1].done = true end
+    return legs
+end
+T.PlanGraph = PlanGraph
 
 -- Etappen zum Wegpunkt a, oder nil, wenn keine Reise noetig ist.
 -- Etappe: { kind = "goto"|"ride"|"info", text, point = { m, x, y, w, ci, r }, done }
@@ -189,73 +376,30 @@ local cache = {}
 function T.Plan(a)
     -- Flugziel gilt nur für diesen Plan: ein altes Ziel darf beim nächsten Flugmeister keinen Flug auslösen
     T.flyTarget, T.flyTargetId = nil, nil
+    T.ferry = nil -- gewählte Fähre (Abfahrt, Ankunft) für Prüfwerkzeuge (tools/test-travel.lua)
     if not a then return nil end
     local tx, ty, tci = S.WorldPoint(a)
     local px, py, pci = S.PlayerWorld()
     if not (tx and px and tci and pci) then return nil end
     if tci == pci then
-        T.dockReached = nil -- angekommen (oder nie abgefahren): ein gemerkter Hafen gilt nicht mehr
         -- gleicher Zielpunkt innerhalb einer Sekunde: gemerkten Plan liefern (Suche über das Flugnetz sparen)
         -- Der Schlüssel enthält alles, wovon der Plan abhängt: Ziel, grobe Spielerposition (25 Yards),
         -- Stand der bekannten Flugpunkte, ob der Ruhestein bereit ist und wohin er führt.
-        local now = GetTime()
+        local now = S.Now() or 0
         local key = ("%.0f:%.0f:%.0f:%.0f:%d:%s:%s:%s:%s:%s:%s:%d"):format(tx, ty, px / 25, py / 25, T.knowledge,
             tostring(ns.cdb.taxi), tostring(ns.cdb.taxiIds), tostring(ns.db.travel.flights),
             tostring(ns.db.travel.minSaving), tostring(HearthReady()),
             tostring(GetBindLocation and GetBindLocation()), math.floor(Speed()))
         if cache.key == key and now - cache.t < PLAN_TTL then
-            T.flyTarget, T.flyTargetId = cache.fly, cache.flyId
+            T.flyTarget, T.flyTargetId, T.ferry = cache.fly, cache.flyId, cache.ferry
             return cache.plan
         end
-        local plan = T.PlanLocal(a, px, py, pci, tx, ty)
-        cache.key, cache.t, cache.plan, cache.fly, cache.flyId = key, now, plan, T.flyTarget, T.flyTargetId
+        local plan = PlanGraph(a, px, py, pci, tx, ty, tci)
+        cache.key, cache.t, cache.plan, cache.fly, cache.flyId, cache.ferry = key, now, plan, T.flyTarget, T.flyTargetId, T.ferry
         return plan
     end
-
-    local best, bestCost
-    for _, d in ipairs(Prepare()) do
-        if d.ci == pci and d.destCi == tci then
-            local cost = (S.WorldDistance(pci, px, py, d.x, d.y) or 1e9) + RIDE_COST
-            -- Ankunft: bekannter Gegenhafen, sonst die Mitte der Zielzone
-            local ax, ay
-            if d.arrival then
-                ax, ay = d.arrival.x, d.arrival.y
-            else
-                ax, ay = S.WorldPoint({ m = d.t.dest, x = 50, y = 50 })
-                cost = cost + NO_RETURN_PENALTY
-            end
-            if ax then cost = cost + (S.WorldDistance(tci, ax, ay, tx, ty) or 0) end
-            if not bestCost or cost < bestCost then best, bestCost = d, cost end
-        end
-    end
-    -- Hafen schon erreicht und auf dem Schiff (noch derselbe Kontinent bis zum Ladebildschirm): dieser Hafen
-    -- bleibt erledigt, sonst zeigt der Pfeil nach dem Ablegen zurück zum Steg
-    local now = GetTime and GetTime() or 0
-    local reached = T.dockReached
-    if reached and (reached.ci ~= pci or now - reached.t > DOCK_MEMORY) then reached, T.dockReached = nil, nil end
-    if reached then
-        for _, d in ipairs(Prepare()) do
-            if d.t == reached.dock and d.destCi == tci then best = d end
-        end
-    end
-
-    local target = ZoneName(a.m, a.z)
-    if not best then
-        return { { kind = "info", text = ns.F("Travel to %s: no ferry connection in the data", target) } }
-    end
-    local name = ns.L[KIND_NAME[best.t.kind] or best.t.kind]
-    local destName = ZoneName(best.t.dest, best.t.destName)
-    local toDock = S.WorldDistance(pci, px, py, best.x, best.y) or 0
-    if toDock <= DOCK_RADIUS then T.dockReached = { dock = best.t, ci = pci, t = now } end
-    local atDock = toDock <= DOCK_RADIUS or (T.dockReached ~= nil and T.dockReached.dock == best.t)
-    local legs = {
-        { kind = "goto", text = ns.F("To the dock: %s to %s", name, destName),
-          sub = ZoneName(best.t.m), point = { m = best.t.m, x = best.x, y = best.y, w = true, ci = best.ci, r = DOCK_RADIUS },
-          done = atDock, icon = best.t.kind },
-        { kind = "ride", text = ns.F("Take the %s to %s", name, destName), done = false, icon = best.t.kind },
-        { kind = "info", text = ns.F("Continue to your destination in %s", target), done = false, icon = "goto" },
-    }
-    return legs
+    -- anderer Kontinent: Fähre (mit Flügen und Ruhestein davor und danach) über denselben Graphen
+    return PlanGraph(a, px, py, pci, tx, ty, tci)
 end
 
 -- Ziel für den Pfeil: Hafen, solange er nicht erreicht ist; sonst nichts (auf dem Schiff warten).

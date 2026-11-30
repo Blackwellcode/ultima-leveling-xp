@@ -112,6 +112,11 @@ local function Handle(msg)
         DebugLine("lang", function()
             return ns.LANG .. ", client " .. ns.ClientLocale() .. ", routeText " .. tostring(ns.routeTextLocale or "-")
         end)
+        DebugLine("lastLanding", function()
+            local landing = ns.lastFlightLanding
+            return landing and (tostring(landing.target) .. ", Treffer " .. tostring(landing.matches)) or "-"
+        end)
+        if ns.emptyFlightTargetDiagnosis then DebugLine("flightTarget", function() return L["An empty flight target was reported; the unique open flight fallback was used."] end) end
         DebugLine("auraIds", function()
             local ids = {}
             for key, id in pairs(ns.db.auraIds or {}) do ids[#ids + 1] = key .. "=" .. tostring(id) end
@@ -122,6 +127,8 @@ local function Handle(msg)
             return (ns.Paths.IsReady() and "ready" or "building") .. ", " .. tostring(ns.Paths.stats.nodes) .. " nodes, "
                 .. tostring(ns.Paths.stats.edges) .. " edges, " .. tostring(ns.Paths.stats.links) .. " links"
         end)
+        -- Dungeon-Bilder: welche Ladebildschirme der Client kennt (erst nach dem ersten Öffnen der Auswahl)
+        DebugLine("dungeonArt", function() return ns.DungeonArtReport and ns.DungeonArtReport() or "-" end)
         DebugLine("trail", function()
             local list = {}
             for ci in pairs(ns.db.trail or {}) do list[#list + 1] = tostring(ci) .. "=" .. ns.Paths.TrailCount(ci) end
@@ -150,6 +157,7 @@ local function Handle(msg)
         if ns.missingEvents and #ns.missingEvents > 0 then
             print(ns.PREFIX .. ns.F("Events missing in this client: %s", table.concat(ns.missingEvents, ", ")))
         end
+        if ns.emptyFlightTargetDiagnosis then print(ns.PREFIX .. L["An empty flight target was reported; the unique open flight fallback was used."]) end
         if ns.questieMissing then print(ns.PREFIX .. L["Questie is not loaded, quest markers stay off."]) end
         if ns.questieIncompatible then
             print(ns.PREFIX .. ns.F("This Questie version is not supported, quest markers stay off (%s).", ns.questieIncompatible))

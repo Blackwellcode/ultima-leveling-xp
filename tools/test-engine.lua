@@ -20,7 +20,7 @@ local W = {}
 local function ResetWorld(level)
     if ns.cdb then ns.cdb.pointer, ns.cdb.manual, ns.cdb.marks, ns.cdb.open, ns.cdb.unavail = {}, {}, {}, {}, {} end
     W = { level = level, xp = 0, onLog = {}, turned = {}, obj = {}, all = {}, items = {}, known = {},
-        zone = "Westfall", subzone = "", pos = nil, map = 1436, bound = nil }
+        auras = {}, reps = {}, zone = "Westfall", subzone = "", pos = nil, map = 1436, bound = nil }
 end
 ResetWorld(13)
 local player = { race = "Human", class = "PALADIN", faction = "Alliance", game = "FOREVER", sex = 2, locale = "enUS" }
@@ -37,6 +37,19 @@ S.ItemName = function(i) return "Item " .. i end
 S.KnowsSpell = function(sp) return W.known[sp] == true end
 S.SkillLevel = function() return nil end
 S.SpellName = function(sp) return "Spell " .. sp end
+S.Aura = function(id, unit, duration, stacks)
+    local a = W.auras and W.auras[id]
+    if not a then return false end
+    if stacks and (a.stacks or 1) < stacks then return false end
+    if duration and duration > 0 and (a.remaining or math.huge) <= duration then return false end
+    return true
+end
+S.Reputation = function(factionID)
+    local r = W.reps and W.reps[factionID]
+    if not r then return nil end
+    return r.standing, r.earned, r.bottom, r.top
+end
+S.FactionName = function(factionID) return "Faction " .. tostring(factionID) end
 S.ZoneText = function() return W.zone end
 S.SubzoneText = function() return W.subzone end
 S.AreaName = function(area) return "Area " .. area end
@@ -74,11 +87,43 @@ local function Perform(view, si, entry)
     elseif tag == "collect" then W.items[a.i] = a.n or 1
     elseif tag == "xp" then
         if a.away then W.level = a.lvl - 1; W.xp = 1000 - a.away
-        else W.level = math.max(W.level, a.lvl); if a.pct then W.xp = math.ceil(a.pct * 1000) end end
+        else
+            W.level = math.max(W.level, a.lvl)
+            if a.pct then W.xp = math.ceil(a.pct * 1000) end
+            if a.into then W.xp = a.into end
+        end
     elseif tag == "train" then W.known[a.sp] = true
     elseif tag == "abandon" then W.onLog[a.q] = nil
     elseif tag == "zone" then W.zone = a.to; W.map = a.zm
     elseif tag == "subzone" then W.subzone = "Area " .. a.area
+    elseif tag == "aura" then
+        if a.id then
+            if a.rev then W.auras[a.id] = nil else W.auras[a.id] = { stacks = a.st or 1, remaining = (a.dur and a.dur > 0) and (a.dur + 1) or math.huge } end
+        end
+    elseif tag == "reputation" then
+        local fac = a.fac
+        if fac then
+            local stand = a.stand or 1
+            local rep = a.rep or 0
+            local top, bottom = 3000, 0
+            local earned = bottom
+            if a.below then
+                -- below: done when NOT met -> set just below threshold
+                local targetStand = math.max(1, stand - 1)
+                W.reps[fac] = { standing = targetStand, earned = 0, bottom = 0, top = 3000 }
+            else
+                if rep < 0 then
+                    earned = top + rep -- e.g. -500 means 500 before top
+                elseif rep >= 1 then
+                    earned = bottom + rep
+                elseif rep > 0 and rep < 1 then
+                    earned = bottom + math.ceil((top - bottom) * rep)
+                else
+                    earned = bottom
+                end
+                W.reps[fac] = { standing = stand, earned = earned, bottom = bottom, top = top }
+            end
+        end
     elseif tag == "hs" or tag == "home" or tag == "fly" or tag == "fp" then
         P.SetMark(view.route.id, si, entry.i)
     end
@@ -279,6 +324,75 @@ check("Questlog nicht geladen: Zeiger und Zurueckgestellt unveraendert",
     ns.cdb.pointer[DS] == 4 and next(ns.cdb.open[DS] or {}) == nil, "Zeiger " .. tostring(ns.cdb.pointer[DS]))
 ns.questsReady = nil
 
+-- Flugmarken: Ziel muss zum Schritt passen; ohne bekanntes Ziel nur eindeutiger Einzelflug.
+local flyRoute = { id = "TEST:flights", s = { { a = {
+    { "fly", to = "Stormwind" }, { "fly", to = "Ironforge" },
+} } } }
+local flyView = { route = flyRoute, main = 1, lead = {}, sticky = {}, with = {} }
+ns.cdb.marks[flyRoute.id] = nil
+check("Landung am richtigen Ziel markiert den Flug", R.MarkLanding(flyView, { name = "Stormwind" }) == 1
+    and ns.cdb.marks[flyRoute.id]["1:1"] == true and not ns.cdb.marks[flyRoute.id]["1:2"])
+ns.cdb.marks[flyRoute.id] = nil
+check("Landung an anderem Ziel markiert keinen Flug", R.MarkLanding(flyView, { name = "Darnassus" }) == 0
+    and ns.cdb.marks[flyRoute.id] == nil)
+flyRoute.s[1].a = { { "fly", to = "Stormwind" } }
+check("Landung ohne gemerktes Ziel markiert einen einzigen offenen Flug", R.MarkLanding(flyView, nil) == 1
+    and ns.cdb.marks[flyRoute.id]["1:1"] == true)
+ns.cdb.marks[flyRoute.id] = nil
+ns.emptyFlightTargetSeen = nil
+ns.emptyFlightTargetDiagnosis = nil
+ns.missingEvents = {}
+R.MarkLanding(flyView, nil)
+check("Nil-Flugziel wird nicht als leeres Ziel gemeldet", ns.emptyFlightTargetSeen == nil
+    and ns.emptyFlightTargetDiagnosis == nil and #ns.missingEvents == 0)
+ns.cdb.marks[flyRoute.id] = nil
+local emptyTargetMarked = R.MarkLanding(flyView, {})
+R.MarkLanding(flyView, {})
+local emptyTargetNotices = ns.emptyFlightTargetSeen and ns.emptyFlightTargetDiagnosis and 1 or 0
+check("Leeres Flugziel nutzt den eindeutigen Rückfall und wird einmal gemeldet", emptyTargetMarked == 1
+    and emptyTargetNotices == 1 and ns.cdb.marks[flyRoute.id]["1:1"] == true
+    and #ns.missingEvents == 0)
+ns.cdb.marks[flyRoute.id] = nil
+local unknownNodeMarked = R.MarkLanding(flyView, { id = 999999, name = "Unknown destination" })
+check("Landung ohne passenden Flugknoten wird im Debug gemerkt", unknownNodeMarked == 0
+    and ns.lastFlightLanding.target == "Unknown destination" and ns.lastFlightLanding.matches == 0)
+ns.lastFlightLanding = nil
+flyRoute.s[1].a = { { "fly", to = "Stormwind" }, { "fly", to = "Ironforge" } }
+ns.cdb.marks[flyRoute.id] = nil
+check("Landung ohne gemerktes Ziel lässt zwei offene Flüge unverändert", R.MarkLanding(flyView, nil) == 0
+    and ns.cdb.marks[flyRoute.id] == nil)
+
+local realOpenObjectives = S.HasOpenObjectives
+W.onLog[12345] = true
+S.HasOpenObjectives = function() return nil end
+local waits, unknown = P.WaitsOnQuest({ { a = { "turnin", q = 12345 } } })
+check("Abgabe mit nicht geladenen Zielen bleibt ausdrücklich unbekannt", waits == nil and unknown == true)
+S.HasOpenObjectives = realOpenObjectives
+W.onLog[12345] = nil
+
+local uncertain = { id = "TEST:uncertain-objective", k = "route", n = "Unbekannt", f = "A", lo = 1, hi = 60, s = {
+    { a = { { "turnin", q = 12345 } } }, { a = { { "accept", q = 12346 } } },
+} }
+ns.routes[#ns.routes + 1] = uncertain
+R.Reindex()
+ns.cdb.route, ns.cdb.pointer[uncertain.id], ns.cdb.open[uncertain.id] = uncertain.id, 1, {}
+ns.questsReady = true
+W.onLog[12345] = true
+S.HasOpenObjectives = function() return nil end
+local uncertainView = R.Evaluate()
+check("Unbekanntes Ziel hält Hauptschritt, parkt nichts und lässt Zeiger stehen",
+    uncertainView.main == 1 and uncertainView.waiting == 0 and next(ns.cdb.open[uncertain.id]) == nil
+        and ns.cdb.pointer[uncertain.id] == 1)
+S.HasOpenObjectives = function() return true end
+uncertainView = R.Evaluate()
+check("Abgelaufene Ungewissheit läuft wie ein offenes Ziel weiter",
+    uncertainView.main == 2 and uncertainView.waiting == 1 and ns.cdb.open[uncertain.id][1] == 12345)
+table.remove(ns.routes)
+R.Reindex()
+ns.cdb.route = "A:route:13-15 Westfall"
+S.HasOpenObjectives = realOpenObjectives
+W.onLog[12345] = nil
+
 -- Reise ueberholt: Ruhestein-Schritt gilt, sobald du an einem spaeteren Wegpunkt stehst
 local hsRoute, hsSi, hsGoto
 for _, r in ipairs(R.Candidates(S.Player(), "route")) do
@@ -350,6 +464,10 @@ check("home-Handlungen mit bindlocation tragen die Gebiets-ID", homeTotal > 0 an
     homeArea .. "/" .. homeTotal)
 
 -- Alle Allianz-Startrouten bis Level 20 ohne Haenger (Human Paladin)
+local function TravelDone()
+    return (performed.fly or 0) + (performed.zone or 0) + (performed.subzone or 0) + (performed.hs or 0)
+end
+local travelBefore = TravelDone()
 local stuck, tested = {}, 0
 for _, r in ipairs(R.Candidates(S.Player(), "route")) do
     if r.hi <= 60 then
@@ -360,7 +478,33 @@ for _, r in ipairs(R.Candidates(S.Player(), "route")) do
         if e then stuck[#stuck + 1] = r.n .. ": " .. e end
     end
 end
-check("Alle Routen 1-60 (Mensch Paladin, Forever und Classic) ohne Haenger", #stuck == 0, #stuck > 0 and table.concat(stuck, " | ") or (tested .. " Routen gespielt"))
+check("Alle Routen 1-60 (Mensch Paladin, Forever) ohne Haenger", #stuck == 0, #stuck > 0 and table.concat(stuck, " | ") or (tested .. " Routen gespielt"))
+local travelPlain = TravelDone() - travelBefore
+
+-- Dieselben Routen mit Weltpositionen (Reise-Konzept Phase 3): der Spieler steht am Wegpunkt des Haupt-Schritts,
+-- reine Reise-Schritte der Quelle entfallen, wenn der nächste Arbeitsschritt einen Wegpunkt hat. Keine Route darf
+-- dadurch hängen bleiben.
+do
+    local worldPoint, playerWorld = S.WorldPoint, S.PlayerWorld
+    S.WorldPoint = function(a) if a and a.w then return a.x, a.y, a.ci end return nil end
+    S.PlayerWorld = function() if W.pos and W.pos.w then return W.pos.x, W.pos.y, W.pos.ci end return nil end
+    local stuckW, testedW, travelStart = {}, 0, TravelDone()
+    for _, r in ipairs(R.Candidates(S.Player(), "route")) do
+        if r.hi <= 60 then
+            ResetWorld(r.lo)
+            testedW = testedW + 1
+            R.Load(r.id)
+            local _, e = PlayRoute(6000)
+            if e then stuckW[#stuckW + 1] = r.n .. ": " .. e end
+        end
+    end
+    S.WorldPoint, S.PlayerWorld = worldPoint, playerWorld
+    local travelWorld = TravelDone() - travelStart
+    check("Alle Routen 1-60 mit Weltpositionen (Reise-Schritte entfallen) ohne Haenger", #stuckW == 0,
+        #stuckW > 0 and table.concat(stuckW, " | ") or (testedW .. " Routen gespielt"))
+    check("Reise-Schritte der Quelle entfallen mit Weltpositionen (weniger Reise-Handlungen ausgeführt)",
+        travelWorld < travelPlain, ("ohne Positionen %d, mit Positionen %d"):format(travelPlain, travelWorld))
+end
 
 -- Eskorte (Therylune, 2026-11-10): Quest fertig, das einzelne Ziel meldet der Client weiter als offen
 ResetWorld(16)
@@ -394,6 +538,108 @@ check("Dungeon-Schritt ohne Einstellung ausgeblendet", P.Applies(dungeonStep, S.
 ns.db.dungeonSteps = true
 check("Dungeon-Schritt mit Einstellung sichtbar", P.Applies(dungeonStep, S.Player()) == true)
 ns.db.dungeonSteps = false
+-- Stufen-Bedingungen der Quelle (Audit 2026-11-23, K4): ".xp 20,1" lässt den Schritt ab Level 20 entfallen, ".xp <20,1"
+-- lässt ihn unter Level 20 entfallen; beide sind keine Pflicht. ".xp 20" bleibt Pflicht.
+do
+    local level = W.level
+    local skipAt = { a = { { "xpskip", lvl = 20 }, { "accept", q = 1 } } }
+    local onlyFrom = { a = { { "xpskip", lvl = 20, rev = true }, { "accept", q = 1 } } }
+    W.level = 15
+    check("Stufe: '.xp 20,1' mit Level 15 gilt, ohne auf Level 20 zu warten",
+        P.Applies(skipAt, S.Player()) == true and P.BLOCKING.xpskip == nil)
+    check("Stufe: '.xp <20,1' mit Level 15 entfällt", P.Applies(onlyFrom, S.Player()) == false)
+    W.level = 21
+    check("Stufe: '.xp 20,1' mit Level 21 entfällt", P.Applies(skipAt, S.Player()) == false)
+    check("Stufe: '.xp <20,1' mit Level 21 gilt", P.Applies(onlyFrom, S.Player()) == true)
+    W.level, W.xp = 20, 300
+    check("Stufe: '.xp 20+500' erst mit 500 XP in Level 20", P.Done({ "xp", lvl = 20, into = 500 }) == false)
+    W.xp = 600
+    check("Stufe: '.xp 20+500' mit 600 XP in Level 20 erreicht", P.Done({ "xp", lvl = 20, into = 500 }) == true)
+    check("Stufe: '.xp 20' bleibt Pflicht", P.BLOCKING.xp == true and P.Done({ "xp", lvl = 21 }) == false)
+    W.level, W.xp = level, 0
+end
+-- Gegenstandsanzahl (Audit H1): ".itemcount 159,<20" gilt nur unter 20 Stück, ohne Zeichen ab der Zahl
+do
+    local below = { a = { { "itemcount", i = 159, n = 20, op = -1 }, { "accept", q = 1 } } }
+    local atLeast = { a = { { "itemcount", i = 159, n = 20 }, { "accept", q = 1 } } }
+    local exactly = { a = { { "itemcount", i = 159, n = 2, eq = true }, { "accept", q = 1 } } }
+    W.items[159] = 5
+    check("Anzahl: '<20' mit 5 Stück gilt", P.Applies(below, S.Player()) == true)
+    check("Anzahl: '20' mit 5 Stück entfällt", P.Applies(atLeast, S.Player()) == false)
+    W.items[159] = 25
+    check("Anzahl: '<20' mit 25 Stück entfällt", P.Applies(below, S.Player()) == false)
+    check("Anzahl: '20' mit 25 Stück gilt", P.Applies(atLeast, S.Player()) == true)
+    W.items[159] = 2
+    check("Anzahl: '=2' mit 2 Stück gilt, mit 25 nicht", P.Applies(exactly, S.Player()) == true)
+    W.items[159] = nil
+end
+-- Gruppen-Schritte bleiben optional (Entscheidung 2026-11-29): in den Daten als optional markiert
+do
+    local groupSteps, optional = 0, 0
+    for _, r in ipairs(ns.routes) do
+        for _, s in ipairs(r.s) do
+            if s.grp then
+                groupSteps = groupSteps + 1
+                if s.o then optional = optional + 1 end
+            end
+        end
+    end
+    check("Gruppen-Schritte: alle optional", groupSteps > 0 and optional == groupSteps, optional .. " von " .. groupSteps)
+end
+-- Zauber als Bedingung (Audit K3): ".train ID,1" entfällt, sobald der Zauber bekannt ist, und hält die Route nicht
+-- an; einer von mehreren reicht. ".train ID,3" umgekehrt. Ohne Flag bleibt Lernen Pflicht.
+do
+    local step = { a = { { "trainskip", sp = 7001, fl = 1 }, { "trainskip", sp = 7002, fl = 1 }, { "goto", m = 1, x = 1, y = 1 } } }
+    local rev = { a = { { "trainskip", sp = 7001, fl = 3 }, { "goto", m = 1, x = 1, y = 1 } } }
+    W.known[7001], W.known[7002] = nil, nil
+    check("Zauber: '.train ID,1' unbekannt -> Schritt gilt, keine Pflicht", P.Applies(step, S.Player()) == true
+        and P.BLOCKING.trainskip == nil)
+    W.known[7002] = true
+    check("Zauber: einer von zwei bekannt -> Schritt entfällt", P.Applies(step, S.Player()) == false)
+    check("Zauber: '.train ID,3' unbekannt -> Schritt entfällt", P.Applies(rev, S.Player()) == false)
+    W.known[7001] = true
+    check("Zauber: '.train ID,3' bekannt -> Schritt gilt", P.Applies(rev, S.Player()) == true)
+    check("Zauber: '.train ID' bleibt Pflicht", P.BLOCKING.train == true and P.Done({ "train", sp = 7003 }) == false)
+    W.known[7001], W.known[7002] = nil, nil
+end
+-- Weitere Bedingungen der Quelle (Audit H3): ".dungeon !X", ".money", ".cooldown", ".subzoneskip"
+do
+    local noDungeon = { a = { { "dungeon", to = "!DM" }, { "accept", q = 1 } } }
+    ns.db.dungeonSteps = false
+    check("Bedingung: '.dungeon !DM' ohne Dungeon-Schritte gilt", P.Applies(noDungeon, S.Player()) == true)
+    ns.db.dungeonSteps = true
+    check("Bedingung: '.dungeon !DM' mit Dungeon-Schritten entfällt", P.Applies(noDungeon, S.Player()) == false)
+    ns.db.dungeonSteps = false
+    local money = 5
+    GetMoney = function() return money end
+    local poor = { a = { { "money", cmp = "<0.0010" }, { "accept", q = 1 } } }
+    check("Bedingung: '.money <0.0010' mit 5 Kupfer entfällt", P.Applies(poor, S.Player()) == false)
+    money = 20
+    check("Bedingung: '.money <0.0010' mit 20 Kupfer gilt", P.Applies(poor, S.Player()) == true)
+    GetMoney = nil
+    local now, cd = 100, nil
+    local cooldownFn, getTime = S.Cooldown, GetTime
+    GetTime = function() return now end
+    S.Cooldown = function() return cd and cd[1], cd and cd[2] end
+    local hs = { a = { { "cooldown", ctype = "item", cid = 6948, op = 1, rem = 2 }, { "hs" } } }
+    cd = { 50, 1800 }
+    check("Bedingung: Ruhestein klingt ab -> Ruhestein-Schritt entfällt", P.Applies(hs, S.Player()) == false)
+    cd = { 0, 0 }
+    check("Bedingung: Ruhestein bereit -> Ruhestein-Schritt gilt", P.Applies(hs, S.Player()) == true)
+    S.Cooldown, GetTime = cooldownFn, getTime
+    local area = { a = { { "subzoneskip", area = 40 }, { "accept", q = 1 } } }
+    W.subzone = "Area 40"
+    check("Bedingung: '.subzoneskip' im Gebiet entfällt", P.Applies(area, S.Player()) == false)
+    W.subzone = ""
+    check("Bedingung: '.subzoneskip' außerhalb gilt", P.Applies(area, S.Player()) == true)
+end
+-- Datenfehler "Foreverstep" (Audit K2): der erste Schritt von 1-9 Zephras Isle mit der Annahme 92460 ist da
+do
+    local zephras = R.Get("A:route:1-9 Zephras Isle")
+    local has = false
+    for _, a in ipairs(zephras and zephras.s[1] and zephras.s[1].a or {}) do if a[1] == "accept" and a.q == 92460 then has = true end end
+    check("Datenfehler 'Forever': Zephras Isle beginnt mit Annahme 92460", has)
+end
 -- Berufsstufen (2026-11-11: "Kochen auf 10 farmen" erschien bei Kochen 38)
 local cookStep = { a = { { "collect", i = 6889, n = 10 }, { "skill", name = "cooking", lvl = 10, skip = true },
   { "skill", name = "cooking", lvl = 1, rev = true, skip = true } } }
@@ -945,6 +1191,356 @@ local z2 = R.Evaluate()
 check("Zeiger: Dauer- und Mit-Schritt bleiben nach der zweiten Auswertung", z1.main == 4 and z2.main == 4
     and #z2.sticky == 1 and #z2.with == 1, ("1.: %d/%d, 2.: %d/%d"):format(#z1.sticky, #z1.with, #z2.sticky, #z2.with))
 ns.cdb.route = nil
+
+-- Label doppelt, das letzte gilt für diesen Charakter nicht: das letzte GELTENDE zählt. "next" auf einen nie
+-- geltenden Schritt: der nächste geltende zählt (Code-Prüfung Block A, 2026-11-23).
+ResetWorld(22)
+W.onLog[900311] = true
+AddRoute({ id = "T:route:label", k = "route", n = "Label", s = {
+    { cw = "ziel", a = { { "complete", q = 900311, o = 2 } } },
+    { lb = "ziel", a = { { "accept", q = 900311 } } },
+    { a = { { "accept", q = 900313 } } },
+    { lb = "ziel", c = "skip", a = { { "accept", q = 900314 } } },
+} })
+ns.cdb.route = "T:route:label"
+local l1 = R.Evaluate()
+check("Label: letztes geltendes Ziel zählt, Begleiter danach weg", l1.main == 3 and #l1.with == 0,
+    ("main %s, mit %d"):format(tostring(l1.main), #l1.with))
+ResetWorld(22)
+W.onLog[900321] = true
+AddRoute({ id = "T:route:next", k = "route", n = "Next", s = {
+    { cw = "next", a = { { "complete", q = 900321, o = 2 } } },
+    { c = "HC", a = { { "accept", q = 900322 } } },
+    { a = { { "accept", q = 900323 } } },
+} })
+ns.cdb.route = "T:route:next"
+local l2 = R.Evaluate()
+check("Label: next überspringt nie geltenden Schritt", l2.main == 3 and #l2.with == 1,
+    ("main %s, mit %d"):format(tostring(l2.main), #l2.with))
+ns.cdb.route = nil
+
+-- Audit H7: Questreihen maßgeblich aus QuestieDB (Feld 22 nextQuestInChain). Die Heuristik darf keine
+-- Rückwärtskante erzeugen, die einer QuestieDB-Kante widerspricht. Uldaman: 725 -> 726 -> 762, aber der
+-- Schritt enthält turnin 726 und accept 725 mit gleichem Titel ("Passing Word of a Threat") - das wäre eine
+-- Rückwärtskante. Ohne Fix: ChainAhead(726) sieht 725 als erledigt und überspringt 726 still.
+ResetWorld(40)
+ns.chainData = { [725] = 726, [726] = 762 }
+AddRoute({ id = "T:route:chain", k = "route", n = "Chain", s = {
+    { a = {
+        { "turnin", q = 724, t = "Turn in Prospect of Faith" },
+        { "accept", q = 725, t = "Accept Passing Word of a Threat" },
+        { "turnin", q = 725, t = "Turn in Passing Word of a Threat" },
+        { "accept", q = 726, t = "Accept Passing Word of a Threat" },
+        { "turnin", q = 726, t = "Turn in Passing Word of a Threat" },
+    } },
+} })
+ns.cdb.route = "T:route:chain"
+P.BuildChains(ns.routes)
+W.turned[724] = true
+W.turned[725] = true -- 725 abgegeben, 726 noch offen
+check("H7 Uldaman: maßgebliche Kette 725->726 vorhanden", P.ChainAhead(725) == false)
+check("H7 Uldaman: Rückwärtskante 726->725 wird nicht erzeugt", P.ChainAhead(726) == false)
+check("H7 Uldaman: Accept 726 nicht fälschlich erledigt", P.Done({ "accept", q = 726 }, { routeId = "T:route:chain", si = 1, ai = 4 }) == false)
+W.turned[726] = true
+check("H7 Uldaman: echte Vorwärtskante 725->726 bleibt wirksam", P.ChainAhead(725) == true)
+-- Heuristik nur ohne QuestieDB-Eintrag: Quest 9001 hat keinen Eintrag, darf per Titel verknüpft werden.
+ns.chainData = { [725] = 726 }
+ResetWorld(40)
+AddRoute({ id = "T:route:chain2", k = "route", n = "Chain2", s = {
+    { a = { { "turnin", q = 9001, t = "Turn in Foo" }, { "accept", q = 9002, t = "Accept Foo" } } },
+} })
+ns.cdb.route = "T:route:chain2"
+P.BuildChains(ns.routes)
+W.turned[9002] = true
+check("H7 Heuristik: ohne QuestieDB-Eintrag greift gleichnamige Kette", P.ChainAhead(9001) == true)
+ns.chainData = {}
+
+-- H3 Aura: Blocking-Bedingung wie aura der Quelle. Negatives ID/Rev kehrt um; nil (geheim) zählt nicht als erledigt.
+ResetWorld(40)
+local oldAura = S.Aura
+S.Aura = function(id, unit, duration, stacks)
+    if id == 30430 then return true end
+    if id == 70794 then return false end
+    if id == 99999 then return nil end
+    return false
+end
+check("H3 Aura: Buff vorhanden erledigt", P.Done({ "aura", id = 30430 }, { routeId = "t", si = 1, ai = 1 }) == true)
+check("H3 Aura: Buff fehlt nicht erledigt", P.Done({ "aura", id = 70794 }, { routeId = "t", si = 1, ai = 1 }) == false)
+check("H3 Aura: reverse erledigt wenn Buff fehlt", P.Done({ "aura", id = 70794, rev = true }, { routeId = "t", si = 1, ai = 1 }) == true)
+check("H3 Aura: reverse nicht erledigt wenn Buff da", P.Done({ "aura", id = 30430, rev = true }, { routeId = "t", si = 1, ai = 1 }) == false)
+check("H3 Aura: geheim/nil nie als erledigt", P.Done({ "aura", id = 99999 }, { routeId = "t", si = 1, ai = 1 }) == false)
+S.Aura = oldAura
+
+-- B1 Auraskip: ohne Text in der Quelle Überspring-Bedingung, nicht blockierend. Geschützt/unbekannt -> nicht entfallen.
+ResetWorld(40)
+local oldAura2 = S.Aura
+S.Aura = function(id)
+    if id == 30430 then return true end
+    if id == 70794 then return false end
+    if id == 99999 then return nil end
+    return false
+end
+check("B1 Auraskip: nicht blockierend", P.BLOCKING.auraskip == nil)
+check("B1 Auraskip: Buff vorhanden -> Schritt entfällt", ns.Progress.Applies({ a = { { "auraskip", id = 30430 } } }, S.Player()) == false)
+check("B1 Auraskip: Buff fehlt -> Schritt bleibt", ns.Progress.Applies({ a = { { "auraskip", id = 70794 } } }, S.Player()) == true)
+check("B1 Auraskip: umgekehrt (rev/negative ID), Buff fehlt -> Schritt entfällt", ns.Progress.Applies({ a = { { "auraskip", id = 70794, rev = true } } }, S.Player()) == false)
+check("B1 Auraskip: umgekehrt, Buff vorhanden -> Schritt bleibt", ns.Progress.Applies({ a = { { "auraskip", id = 30430, rev = true } } }, S.Player()) == true)
+check("B1 Auraskip: geschützt/unbekannt (nil) -> nicht entfallen", ns.Progress.Applies({ a = { { "auraskip", id = 99999 } } }, S.Player()) == true)
+S.Aura = oldAura2
+
+-- H3 Reputation: blocking und reputationskip wie reputation der Quelle.
+ResetWorld(40)
+local oldRep = S.Reputation
+S.Reputation = function(factionID)
+    if factionID == 942 then return 5, 3200, 3000, 9000 end -- friendly, 200 into friendly
+    if factionID == 576 then return 4, 100, 0, 3000 end -- neutral, 100 into neutral
+    return nil
+end
+check("H3 Ruf: friendly erreicht", P.Done({ "reputation", fac = 942, stand = 5 }, { routeId = "t", si = 1, ai = 1 }) == true)
+check("H3 Ruf: honored noch nicht erreicht", P.Done({ "reputation", fac = 942, stand = 6 }, { routeId = "t", si = 1, ai = 1 }) == false)
+check("H3 Ruf: below-Operator (<) erfüllt wenn unter Schwelle", P.Done({ "reputation", fac = 942, stand = 6, below = true }, { routeId = "t", si = 1, ai = 1 }) == true)
+check("H3 Ruf: unbekannte Fraktion nicht erledigt", P.Done({ "reputation", fac = 1, stand = 4 }, { routeId = "t", si = 1, ai = 1 }) == false)
+local repSkipStep = { a = { { "reputationskip", fac = 942, stand = 6, below = true, skip = true } } }
+-- SkipByAction ist lokal; teste über Applies: reputationskip below+unter honored => skip => Applies false
+check("H3 Ruf skip: reputationskip below unter Schwelle überspringt Schritt", ns.Progress.Applies(repSkipStep, S.Player()) == false)
+local repNoSkipStep = { a = { { "reputationskip", fac = 942, stand = 5, below = true, skip = true } } }
+check("H3 Ruf skip: reputationskip below bei erreichtem Stand überspringt nicht", ns.Progress.Applies(repNoSkipStep, S.Player()) == true)
+S.Reputation = oldRep
+
+-- C1/C2: Geschützte/Secret-Werte dürfen nicht verglichen werden -> nil (unbekannt), Schritt hält/entfällt nicht.
+do
+    local oldIsSecret = ns.IsSecret
+    local oldC = C_UnitAuras
+    local oldUB, oldUD = UnitBuff, UnitDebuff
+    local oldGetTime = GetTime
+    local oldAuraFn = S.Aura
+    local SECRET = {}
+    ns.IsSecret = function(v) return v == SECRET end
+    -- Echte State-Aura laden (test-engine stubbt S.Aura global; hier brauchen wir die echte Secret-Logik)
+    local tmp = {}
+    for k, v in pairs(ns) do tmp[k] = v end
+    tmp.IsSecret = ns.IsSecret
+    assert(loadfile("src/Engine/State.lua"))("UltimaLevelingXP", tmp)
+    S.Aura = tmp.State.Aura
+    GetTime = function() return 100 end
+    S._auraCache = nil
+    C_UnitAuras = { GetAuraDataByIndex = function(_, i, filter)
+        if i == 1 and filter == "HELPFUL" then
+            return { spellId = SECRET, applications = 1, duration = 0, expirationTime = 0 }
+        end
+        return nil
+    end }
+    UnitBuff = nil; UnitDebuff = nil
+    check("C1 Aura: geheimer spellId -> nil", S.Aura(12345) == nil)
+    check("C1 Aura: geheimer spellId -> Done nicht erledigt", P.Done({ "aura", id = 12345 }, { routeId = "t", si = 1, ai = 1 }) == false)
+    check("C1 Aura: geheimer spellId -> auraskip entfällt nicht", ns.Progress.Applies({ a = { { "auraskip", id = 12345 } } }, S.Player()) == true)
+    S._auraCache = nil
+    C_UnitAuras = { GetAuraDataByIndex = function(_, i, filter)
+        if i == 1 and filter == "HELPFUL" then
+            return { spellId = 12345, applications = SECRET, duration = 0, expirationTime = 0 }
+        end
+        return nil
+    end }
+    check("C1 Aura: geheimer count -> nil", S.Aura(12345) == nil)
+    tmp.State._auraCache = { abgelaufen = { t = 99, v = true } }
+    S.Aura(67890)
+    check("C1 Aura: Cache-Eintrag älter als 0,5 s wird entfernt", tmp.State._auraCache["abgelaufen"] == nil)
+    S.Aura = oldAuraFn
+    ns.IsSecret = oldIsSecret
+    C_UnitAuras = oldC
+    UnitBuff, UnitDebuff = oldUB, oldUD
+    GetTime = oldGetTime
+    S._auraCache = nil
+end
+do
+    local oldIsSecret = ns.IsSecret
+    local oldG, oldCR = GetFactionInfoByID, C_Reputation
+    local oldRepFn = S.Reputation
+    local SECRET = {}
+    ns.IsSecret = function(v) return v == SECRET end
+    local tmp = {}
+    for k, v in pairs(ns) do tmp[k] = v end
+    tmp.IsSecret = ns.IsSecret
+    assert(loadfile("src/Engine/State.lua"))("UltimaLevelingXP", tmp)
+    S.Reputation = tmp.State.Reputation
+    GetFactionInfoByID = function(factionID)
+        if factionID == 942 then return "Test", "desc", SECRET, 3000, 9000, 3200 end
+        return nil
+    end
+    C_Reputation = nil
+    check("C2 Ruf: geheimer standing -> nil", S.Reputation(942) == nil)
+    check("C2 Ruf: geheimer standing -> Done nicht erledigt", P.Done({ "reputation", fac = 942, stand = 5 }, { routeId = "t", si = 1, ai = 1 }) == false)
+    check("C2 Ruf: geheimer standing -> reputationskip entfällt nicht", ns.Progress.Applies({ a = { { "reputationskip", fac = 942, stand = 6, below = true, skip = true } } }, S.Player()) == true)
+    GetFactionInfoByID = function(factionID)
+        if factionID == 942 then return "Test", "desc", 5, 3000, 9000, SECRET end
+        return nil
+    end
+    check("C2 Ruf: geheimer earnedValue -> nil", S.Reputation(942) == nil)
+    check("C2 Ruf: ReputationMet mit geheimem earnedValue -> keine Entscheidung",
+        P.ReputationMet({ rep = 100, stand = 5 }, 5, SECRET, 3000, 9000) == nil)
+    S.Reputation = oldRepFn
+    ns.IsSecret = oldIsSecret
+    GetFactionInfoByID, C_Reputation = oldG, oldCR
+end
+
+-- Bedingungen an Hinweisen, "erledigt mit", "optional" und Labels ("<< Warrior"): gelten nur für diese Charaktere.
+-- Anlass: Paladin bekam "Liferoot für die Whirlwind-Axe-Quest aufheben" (nur Krieger), Bericht 2026-11-30.
+do
+    local warrior = { race = "Human", class = "WARRIOR", faction = "Alliance", game = "FOREVER", sex = 2, locale = "enUS", level = 35 }
+    local paladin = S.Player()
+    -- echte Daten: alle Whirlwind-Axe-Hinweise in Allianz-Routen
+    local seen, forPaladin, forWarrior = 0, 0, 0
+    for _, r in ipairs(ns.routes) do
+        for _, st in ipairs(r.s) do
+            local raw = false
+            for _, h in ipairs(st.h or {}) do if h:find("Whirlwind Axe", 1, true) then raw = true end end
+            if raw and ns.Cond.Eval(st.c, warrior) then
+                seen = seen + 1
+                if ns.Cond.Eval(st.c, paladin) then -- Krieger-Schritte ("step << Warrior") gelten für ihn gar nicht
+                    for _, h in ipairs(P.Hints(st, paladin)) do if h:find("Whirlwind Axe", 1, true) then forPaladin = forPaladin + 1 end end
+                end
+                for _, h in ipairs(P.Hints(st, warrior)) do if h:find("Whirlwind Axe", 1, true) then forWarrior = forWarrior + 1 end end
+            end
+        end
+    end
+    check("Hinweise: Whirlwind Axe nur für Krieger (echte Daten)", seen > 0 and forPaladin == 0 and forWarrior > 0,
+        ("%d Schritte, Paladin %d, Krieger %d"):format(seen, forPaladin, forWarrior))
+    local st = { a = {}, h = { "alle", "nur Krieger", "kein Krieger" }, hc = { [2] = "Warrior", [3] = "!Warrior" } }
+    local function joined(pl) return table.concat(P.Hints(st, pl), "|") end
+    check("Hinweise: Bedingung je Zeile", joined(paladin) == "alle|kein Krieger" and joined(warrior) == "alle|nur Krieger",
+        joined(paladin) .. " / " .. joined(warrior))
+    st.hEn = { "all", "warrior only", "no warrior" }
+    check("Hinweise: englische Fassung gefiltert wie die übersetzte", table.concat(P.Hints(st, paladin, true), "|") == "all|no warrior")
+    -- erledigt mit nur für Krieger: für den Paladin ein normaler Haupt-Schritt
+    ResetWorld(22)
+    W.onLog[900331] = true
+    AddRoute({ id = "T:route:cwbedingt", k = "route", n = "CwBedingt", s = {
+        { cwl = { { "next", "Warrior" } }, a = { { "complete", q = 900331, o = 1 } } },
+        { a = { { "accept", q = 900332 } } },
+    } })
+    ns.cdb.route = "T:route:cwbedingt"
+    local v1 = R.Evaluate()
+    check("Erledigt mit << Warrior: Paladin hat den Schritt als Haupt-Schritt", v1.main == 1 and #v1.with == 0,
+        ("main %s, mit %d"):format(tostring(v1.main), #v1.with))
+    check("Erledigt mit << Warrior: Krieger hat ihn nebenher", P.Cw(ns.routes[#ns.routes].s[1], warrior) == "next"
+        and P.Cw(ns.routes[#ns.routes].s[1], paladin) == nil)
+    -- erste geltende Zeile gewinnt (Quelle GuideLoader: Wert nur setzen, wenn noch leer)
+    local two = { cw = "TurtleSouth", cwl = { { "TurtleSouth" }, { "prospector", "Hunter" } }, a = {} }
+    local hunter = { race = "Human", class = "HUNTER", faction = "Alliance", game = "FOREVER", level = 18 }
+    check("Erledigt mit: erste geltende Zeile gewinnt", P.Cw(two, hunter) == "TurtleSouth" and P.Cw(two, paladin) == "TurtleSouth")
+    local first = { cw = "b", cwl = { { "a", "Hunter" }, { "b" } }, a = {} }
+    check("Erledigt mit: bedingte Zeile vorn gilt für ihre Klasse", P.Cw(first, hunter) == "a" and P.Cw(first, paladin) == "b")
+    -- Auswertung nutzt P.Optional: verpasster optionaler Schritt nur für Schurken übersprungen
+    ResetWorld(22)
+    AddRoute({ id = "T:route:optbedingt", k = "route", n = "OptBedingt", s = {
+        { oc = { "Rogue" }, a = { { "accept", q = 900351 } } },
+        { a = { { "accept", q = 900352 } } },
+        { a = { { "accept", q = 900353 } } },
+    } })
+    W.onLog[900352] = true
+    ns.cdb.route = "T:route:optbedingt"
+    local v3 = R.Evaluate()
+    check("Optional << Rogue: Paladin muss den Schritt trotzdem machen", v3.main == 1, "main " .. tostring(v3.main))
+    -- Gegenfälle über die Auswertung: Schurke überspringt den verpassten Schritt, Krieger hat den Begleiter
+    local realPlayer = S.Player
+    S.Player = function() return { race = "Human", class = "ROGUE", faction = "Alliance", game = "FOREVER", sex = 2,
+        locale = "enUS", level = W.level } end
+    ns.cdb.pointer, ns.cdb.open = {}, {}
+    local v4 = R.Evaluate()
+    check("Optional << Rogue: Schurke überspringt den verpassten Schritt", v4.main ~= 1, "main " .. tostring(v4.main))
+    S.Player = function() return { race = "Human", class = "WARRIOR", faction = "Alliance", game = "FOREVER", sex = 2,
+        locale = "enUS", level = W.level } end
+    ResetWorld(22)
+    W.onLog[900331] = true
+    ns.cdb.route = "T:route:cwbedingt"
+    local v5 = R.Evaluate()
+    check("Erledigt mit << Warrior: Krieger hat den Schritt nebenher (Auswertung)", v5.main == 2 and #v5.with == 1,
+        ("main %s, mit %d"):format(tostring(v5.main), #v5.with))
+    S.Player = realPlayer
+    -- Reisewissen in englischem Hinweis nur, wenn der Hinweis für den Charakter gilt
+    local hs = { a = {}, h = { "Lauf", "Boot" }, hEn = { "run", "take the boat" }, hc = { [2] = "Warrior" } }
+    check("Hinweise englisch: Bedingung gilt auch dort", table.concat(P.Hints(hs, paladin, true), "|") == "run")
+    -- optional nur für Schurken: für den Paladin Pflicht
+    local opt = { oc = { "Rogue" }, a = {} }
+    check("Optional << Rogue: für Paladin Pflicht, für Schurken optional", P.Optional(opt, paladin) == false
+        and P.Optional(opt, { class = "ROGUE", race = "Human", faction = "Alliance", level = 30 }) == true
+        and P.Optional({ o = true, a = {} }, paladin) == true)
+    -- Label nur für Zwerge: für den Menschen zählt es nicht
+    ResetWorld(22)
+    W.onLog[900341] = true
+    AddRoute({ id = "T:route:labelbedingt", k = "route", n = "LabelBedingt", s = {
+        { cw = "ende", a = { { "complete", q = 900341, o = 1 } } },
+        { lb = "ende", a = { { "accept", q = 900342 } } },
+        { a = { { "accept", q = 900343 } } },
+        { lb = "ende", lbc = { ende = "Dwarf" }, a = { { "accept", q = 900344 } } },
+    } })
+    ns.cdb.route = "T:route:labelbedingt"
+    local v2 = R.Evaluate()
+    -- Ziel ist Schritt 2 (das Label ohne Bedingung), nicht 4: der Begleiter endet mit Schritt 2
+    W.turned[900342] = true
+    v2 = R.Evaluate()
+    check("Label << Dwarf: Mensch nimmt das Label ohne Bedingung", v2.main == 3 and #v2.with == 0,
+        ("main %s, mit %d"):format(tostring(v2.main), #v2.with))
+    ns.cdb.route = nil
+end
+
+-- Nachholen und Abgabe-Abdeckung beachten Fraktion, Kopfbedingung der Route und Bedingung der Handlung
+-- (Logikprüfung 2026-11-30: ein Paladin durfte in Horde- oder Jäger-Schritte geschickt werden).
+do
+    ResetWorld(16)
+    ns.cdb.open = {}
+    W.onLog[4762], W.onLog[4740] = true, true
+    local function Src(f, c, ac, df)
+        return { route = { id = "T:quelle:" .. f .. tostring(c) .. tostring(ac), f = f, c = c, df = df, k = "route", s = {
+            { a = { { "goto", m = 1439, x = -387, y = 7219, w = true, ci = 1 }, { "complete", q = 4762, o = 1, c = ac } } },
+        } }, si = 1, c = ac }
+    end
+    local realSources = R.QuestSources
+    R.QuestSources = function() return { Src("H"), Src("A", "Hunter"), Src("A", nil, "Warrior"), Src("A", nil, nil, "Skyborne") } end
+    R.Load("A:route:16-19 Darkshore")
+    local vx = R.Evaluate()
+    check("Nachholen: keine Horde-, Jäger-, Krieger- oder Skyborne-Quelle für einen Paladin", vx.catchup == nil,
+        vx.catchup and vx.catchup.route.id or "keine")
+    R.QuestSources = function() return { Src("H"), Src("A") } end
+    -- ohne passende Quelle wurde die Abgabe eben zurückgestellt: Zustand für den Gegenfall frisch
+    ns.cdb.open, ns.cdb.pointer = {}, {}
+    vx = R.Evaluate()
+    check("Nachholen: passende Quelle wird weiter genommen", vx.catchup ~= nil and vx.catchup.route.id == "T:quelle:Anilnil",
+        vx.catchup and vx.catchup.route.id or "keine")
+    R.QuestSources = realSources
+    local own = { id = "T:route:abgabe", s = {
+        { a = { { "turnin", q = 900361 } }, c = "Warrior" },
+        { a = { { "turnin", q = 900362, c = "Warrior" } } },
+        { a = { { "turnin", q = 900363 } } },
+    } }
+    -- zwei Handlungen derselben Quest mit verschiedenen Bedingungen: beide bleiben Quellen
+    local saved = R.QuestSourcesReset and R.QuestSourcesReset()
+    local twoSrc = AddRoute({ id = "T:route:zweiquellen", k = "route", n = "ZweiQuellen", s = {
+        { a = { { "goto", m = 1439, x = 1, y = 1 }, { "complete", q = 900371, o = 1, c = "!Paladin" },
+            { "complete", q = 900371, o = 1, c = "Paladin" } } },
+    } })
+    if R.QuestSourcesReset then R.QuestSourcesReset() end
+    local conds = {}
+    for _, src in ipairs(R.QuestSources(900371)) do if src.route == twoSrc then conds[#conds + 1] = tostring(src.c) end end
+    check("Nachhol-Quellen: je Bedingung ein Eintrag", #conds == 2, table.concat(conds, ","))
+    -- erster Wegpunkt der Quelle nur, wenn er für den Charakter gilt (Jäger-Wegpunkt in anderer Zone zuerst)
+    ResetWorld(16)
+    ns.cdb.open, ns.cdb.pointer = {}, {}
+    W.onLog[4762], W.onLog[4740] = true, true
+    local realSources2 = R.QuestSources
+    local hunterFirst = { route = { id = "T:quelle:jaegerweg", f = "A", k = "route", s = {
+        { a = { { "goto", m = 1440, x = 1, y = 1, c = "Hunter" }, { "goto", m = 1439, x = -387, y = 7219, w = true, ci = 1 },
+            { "complete", q = 4762, o = 1 } } } } }, si = 1 }
+    R.QuestSources = function() return { hunterFirst } end
+    R.Load("A:route:16-19 Darkshore")
+    local v6 = R.Evaluate()
+    check("Nachholen: Wegpunkt mit fremder Bedingung zählt nicht für die Zone", v6.catchup ~= nil
+        and v6.catchup.route.id == "T:quelle:jaegerweg", v6.catchup and v6.catchup.route.id or "keine")
+    R.QuestSources = realSources2
+    check("Abgabe-Abdeckung: nur Schritte und Handlungen, die für den Charakter gelten",
+        R.HasTurnin(own, 900361, S.Player()) == nil and R.HasTurnin(own, 900362, S.Player()) == nil
+        and R.HasTurnin(own, 900363, S.Player()) == 3)
+end
 
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))
 os.exit(fails == 0 and 0 or 1)

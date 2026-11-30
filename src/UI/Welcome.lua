@@ -16,7 +16,6 @@ local WIDTH, HEIGHT = 540, 560
 local RAIL = 22
 local LEFT, RIGHT = RAIL + 18, 20
 local CW = WIDTH - LEFT - RIGHT
-local LABEL_W = 92 -- Spalte für die Bezeichnung jeder Zeile
 local FOOTER_H = 56
 local TOP = 104    -- Seiten beginnen unter Kopf und Haarlinie
 local SWITCH_ROW = 28
@@ -102,20 +101,6 @@ local function Paragraph(parent, text, y)
     fs:SetWordWrap(true)
     fs:SetText(text)
     return fs:GetStringHeight()
-end
-
--- Zeile: Bezeichnung links (klein, gedämpft), Erklärung rechts (Text, umbrechend). Liefert die Höhe.
-local function InfoRow(parent, label, text, y)
-    local l = ns.Label(parent, SZ.small, C.text3, "OVERLAY", "Medium")
-    l:SetPoint("TOPLEFT", 0, y - 2)
-    l:SetText(label)
-    ns.Fit(l, LABEL_W - 8, 9)
-    local t = ns.Label(parent, SZ.small, C.text2, "OVERLAY", "Medium")
-    t:SetPoint("TOPLEFT", LABEL_W, y)
-    t:SetWidth(CW - LABEL_W)
-    t:SetWordWrap(true)
-    t:SetText(text)
-    return math.max(16, t:GetStringHeight()) + 10
 end
 
 -- Schalter-Zeile: Text links, Schalter rechts. Nach jeder Änderung gelten die Einstellungen sofort.

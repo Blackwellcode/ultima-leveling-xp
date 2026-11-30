@@ -28,14 +28,21 @@ function T.Render(s)
     return s
 end
 
-local function Quest(a)
+-- Questname ohne Farbe: Titel aus dem Spiel, sonst aus dem englischen Datentext ("Accept X", "Turn in X"),
+-- sonst "Quest <ID>"
+function T.QuestName(a)
     local title = S.QuestTitle(a.q)
-    -- Titel noch nicht im Cache: Name aus dem englischen Datentext ("Accept X", "Turn in X")
-    if not title and a.t then
-        local stripped, n = a.t:gsub("^Accept%s+", ""):gsub("^Turn%s+in%s+", "")
-        if stripped ~= a.t or n > 0 then title = stripped end
+    -- Titel noch nicht im Cache: Name aus dem englischen Datentext (im übersetzten Client in tEn, Live.lua)
+    local text = a.tEn or a.t
+    if not title and text then
+        local stripped, n = text:gsub("^Accept%s+", ""):gsub("^Turn%s+in%s+", "")
+        if stripped ~= text or n > 0 then title = stripped end
     end
-    return "|cff" .. MARK_COLOR.quest .. (title or ns.F("Quest %s", tostring(a.q))) .. "|r"
+    return title or ns.F("Quest %s", tostring(a.q))
+end
+
+local function Quest(a)
+    return "|cff" .. MARK_COLOR.quest .. T.QuestName(a) .. "|r"
 end
 
 local function Names(list)
@@ -80,7 +87,7 @@ function T.Action(a)
         if a.pct then return ns.F("Level %d at %d %%", a.lvl, math.floor(a.pct * 100)), nil, nil, hint end
         return ns.F("Reach level %d", a.lvl or 0), nil, nil, hint
     end
-    if tag == "train" then
+    if tag == "train" or tag == "trainskip" then
         return ns.F("Train: %s", S.SpellName(a.sp) or ns.F("Spell %s", tostring(a.sp))), nil, nil, hint
     end
     if tag == "hs" then return L["Use your Hearthstone"], nil, nil, hint end
@@ -95,5 +102,18 @@ function T.Action(a)
     if tag == "use" or tag == "equip" then return hint or ns.F("Use: %s", ItemLabel(a.i)), nil, nil, nil end
     if tag == "mob" or tag == "unitscan" then return ns.F("Enemies: %s", Names(a.names)), nil, nil, hint end
     if tag == "target" then return ns.F("Talk to: %s", Names(a.names)), nil, nil, hint end
+    if tag == "group" then return hint or L["Group step: optional. Skip it with > when you play alone."], nil, nil, nil end
+    if tag == "aura" or tag == "auraskip" then
+        local name = S.SpellName(a.id) or ns.F("Spell %s", tostring(a.id))
+        if a.rev then return hint or ns.F("Without aura: %s", name), nil, nil, nil end
+        return hint or ns.F("Aura: %s", name), nil, nil, nil
+    end
+    if tag == "reputation" or tag == "reputationskip" then
+        if hint then return hint, nil, nil, nil end
+        local fname = S.FactionName(a.fac) or ns.F("Faction %s", tostring(a.fac))
+        local ST = { [1] = "Hated", [2] = "Hostile", [3] = "Unfriendly", [4] = "Neutral", [5] = "Friendly", [6] = "Honored", [7] = "Revered", [8] = "Exalted" }
+        local stand = ST[a.stand] or tostring(a.stand)
+        return ns.F("Reputation: %s (%s)", fname, stand), nil, nil, nil
+    end
     return hint, nil, nil, nil
 end

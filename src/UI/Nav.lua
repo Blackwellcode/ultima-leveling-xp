@@ -11,6 +11,10 @@ local REACHED = 18      -- Yards: Zwischenpunkt erreicht
 local OFF_PATH = 45     -- Yards: so weit neben dem Weg -> Weg ab deiner Position neu suchen
 local REPLAN_MOVED = 60 -- Yards: so weit seit der letzten Suche bewegt -> neu suchen (bei weiten Zielen 15 % der Strecke)
 local REPLAN_GAP = 1.5  -- Sekunden: frühestens so oft neu suchen
+local GOAL_RADIUS = 10  -- Yards: Ziel ohne eigenen Radius gilt hier als erreicht (wie DEFAULT_RADIUS in Progress)
+local REPLAN_GAIN = 0.9 -- unterwegs: neuer Weg nur, wenn er höchstens 90 % des Restwegs lang ist ...
+local REPLAN_GAIN_ADD = 20 -- ... und mindestens 20 Yards kürzer
+local STRAIGHT_SWITCH = 1.15 -- von einer bewusst gewählten Luftlinie nur zu einem Weg, der höchstens 15 % länger ist
 
 local goalKey, goal, points, idx = nil, nil, nil, 1
 local planned = { x = 0, y = 0, t = -100, net = false } -- Stand der letzten Suche
@@ -116,16 +120,54 @@ local function GoalFromView(view)
     return waypoint, false
 end
 
-local function Plan(a)
+local function PathLength(px, py, list, from)
+    local total, x, y = 0, px, py
+    for i = from or 1, #list do
+        total = total + Dist(x, y, list[i].x, list[i].y)
+        x, y = list[i].x, list[i].y
+    end
+    return total
+end
+
+-- keep: Neuberechnung unterwegs, du bist auf dem Weg. Der neue Weg gilt nur, wenn er deutlich kürzer ist als der
+-- Rest des aktuellen (sonst springt der Pfeil zwischen zwei fast gleich langen Wegen hin und her).
+local function Plan(a, keep)
     local tx, ty, tci = S.WorldPoint(a)
     if not tx then
         points = nil
         return
     end
     local px, py, pci = S.PlayerWorld()
-    local path
-    if px and pci == tci then path = ns.Paths.Find(tci, px, py, tx, ty) end
-    points = path or { { x = tx, y = ty, ci = tci, w = true, r = a.r, final = true } }
+    local path, why
+    if px and pci == tci then
+        local _ -- zweiter Wert (Weglänge) wird hier nicht gebraucht; lokal, sonst entstünde ein globales "_"
+        path, _, why = ns.Paths.Find(tci, px, py, tx, ty)
+    end
+    local fresh = path or { { x = tx, y = ty, ci = tci, w = true, final = true } }
+    -- Endpunkt: Radius des Ziels wie bei "erledigt" (Progress: ohne eigenen Radius 10 Yards). Ein Gebiet von
+    -- 80 Yards ist am Rand erreicht, nicht erst in der Mitte.
+    fresh[#fresh].r = (a.r and a.r > 0) and a.r or GOAL_RADIUS
+    if keep and points and px and points[idx] and points[idx].ci == pci then
+        local current = PathLength(px, py, points, idx)
+        local stay
+        if #points > 1 then
+            -- Netzweg: ein neuer gilt nur, wenn er deutlich kürzer ist
+            stay = PathLength(px, py, fresh) > current * REPLAN_GAIN - REPLAN_GAIN_ADD
+        elseif planned.direct then
+            -- Luftlinie, bewusst gewählt (Netzweg war ein zu großer Umweg): nur zu einem fast geraden Weg wechseln,
+            -- sonst dreht der Pfeil, nur weil der Umweg von hier aus knapp unter der Grenze liegt
+            stay = path ~= nil and PathLength(px, py, fresh) > current * STRAIGHT_SWITCH
+        end
+        -- Luftlinie, weil es kein Netz oder keinen Weg gab: ein gefundener Weg gilt sofort (sonst bliebe der Pfeil
+        -- quer über Berg oder See stehen)
+        if stay then
+            planned.x, planned.y = px, py
+            planned.t = GetTime and GetTime() or 0
+            return
+        end
+    end
+    planned.direct = path == nil and why == "direct"
+    points = fresh
     idx = 1
     planned.x, planned.y = px or 0, py or 0
     planned.t = GetTime and GetTime() or 0
@@ -173,18 +215,19 @@ end
 
 -- Weg neu suchen? Wenn du neben dem Weg läufst, dich seit der letzten Suche ein gutes Stück bewegt hast
 -- (vielleicht gibt es jetzt einen besseren Einstieg) oder das Wegnetz inzwischen fertig ist.
+-- Liefert den Grund: "net" (Wegnetz inzwischen fertig), "off" (neben dem Weg), "moved" (unterwegs weitergekommen).
 local function NeedsReplan(px, py)
     if not goal then return false end
     local now = GetTime and GetTime() or 0
     if now - planned.t < REPLAN_GAP then return false end
-    if not planned.net and ns.Paths.IsReady() then return true end
-    local final = points[#points]
-    local remaining = Dist(px, py, final.x, final.y)
-    if Dist(px, py, planned.x, planned.y) >= math.max(REPLAN_MOVED, remaining * 0.15) then return true end
+    if not planned.net and ns.Paths.IsReady() then return "net" end
     -- Abstand zum aktuellen Wegstück (vom vorigen Punkt bzw. Startpunkt zum aktuellen Punkt)
     local cur = points[idx]
     local prev = points[idx - 1] or { x = planned.x, y = planned.y }
-    if #points > 1 and ns.Paths.SegmentDist(px, py, prev.x, prev.y, cur.x, cur.y) > OFF_PATH then return true end
+    if #points > 1 and ns.Paths.SegmentDist(px, py, prev.x, prev.y, cur.x, cur.y) > OFF_PATH then return "off" end
+    local final = points[#points]
+    local remaining = Dist(px, py, final.x, final.y)
+    if Dist(px, py, planned.x, planned.y) >= math.max(REPLAN_MOVED, remaining * 0.15) then return "moved" end
     return false
 end
 
@@ -193,8 +236,9 @@ function Nav.Target()
     if not points then return nil end
     local px, py, pci = S.PlayerWorld()
     if not px then return points[idx] end
-    if points[idx].ci == pci and NeedsReplan(px, py) then
-        Plan(goal)
+    local why = points[idx].ci == pci and NeedsReplan(px, py)
+    if why then
+        Plan(goal, why == "moved")
         if not points then return nil end
     end
     local moved = false
@@ -219,11 +263,15 @@ function Nav.Remaining(px, py, pci, firstLeg)
     if not (points and points[idx] and px) then return nil end
     if pci ~= nil and points[idx].ci ~= nil and points[idx].ci ~= pci then return nil end
     local total = firstLeg or Dist(px, py, points[idx].x, points[idx].y)
+    local last = points[idx]
     for i = idx, #points - 1 do
         local a, b = points[i], points[i + 1]
         if a.ci ~= b.ci then break end
         total = total + Dist(a.x, a.y, b.x, b.y)
+        last = b
     end
+    -- bis zum Rand des Ziels: dort gilt der Schritt als erreicht
+    if last.final and last.r then total = math.max(0, total - last.r) end
     return total
 end
 

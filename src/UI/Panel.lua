@@ -23,6 +23,7 @@ local STEP_ICON = 20                 -- Symbol vor dem Schrittsatz
 local FIG_W = 64                     -- rechte Zahlen-Spalte (Entfernung, Zeit)
 local FIXED_H = 160 -- feste Höhe des Fensters (Kopf bis Statusleiste); die sichtbare Hülle wächst getrennt
 local MAX_ROWS = 8
+local STEP_TEXT_MAX = 80 -- Zeichen: längere Wegtexte bleiben Hinweis unter "Gehe zu <Zone>"
 -- Werkzeugleiste: Schale unten, Kacheln in Gruppen (Hausstil 1.2.0)
 local TRAY_H, TRAY_INSET, TRAY_PAD = 42, 6, 6
 local BUTTON, BUTTON_GAP, GROUP_GAP = 30, 4, 12
@@ -65,7 +66,8 @@ local GLYPH = {
     accept = "accept", turnin = "turnin", abandon = "kill", complete = "kill", mob = "kill", unitscan = "kill",
     collect = "collect", vendor = "collect", target = "talk", ["goto"] = "goto", zone = "ship", subzone = "goto",
     fly = "fly", fp = "fly", hs = "home", home = "home", train = "train", trainer = "train", xp = "xp",
-    use = "use", equip = "use", boat = "ship", zeppelin = "ship", tram = "ship",
+    use = "use", equip = "use", boat = "ship", zeppelin = "ship", tram = "ship", xpskip = "xp", group = "help", trainskip = "train",
+    aura = "goto", auraskip = "goto",
 }
 
 -- Verb und Objekt aus dem übersetzten Text trennen: "Annehmen: X" -> "Annehmen", "X".
@@ -263,12 +265,25 @@ local function GetRow(i)
     return row
 end
 
+-- Ziel, Abgabe oder Sammeln für eine Quest, die du weder im Log hast noch abgegeben hast UND die diese Route für dich
+-- nie annimmt: für dich ohne Bedeutung (Klassenquest einer anderen Klasse in einem allgemeinen Schritt, Quest der
+-- Gegenfraktion). Keine Zeile, sonst stünde z. B. beim Paladin grau "Call of Fire" (Schamane). Quests, die die Route
+-- später oder im selben Schritt annimmt (Vorschau, Vorab-Sammeln), bleiben sichtbar. Erst ab geladenem Questlog.
+local FOREIGN = { complete = true, turnin = true, collect = true }
+local function Foreign(a, route)
+    return FOREIGN[a[1]] == true and a.q ~= nil and ns.questsReady ~= false
+        and not S.OnQuest(a.q) and not S.TurnedIn(a.q)
+        and not (route and R.AcceptsQuest(route, a.q, S.Player()))
+end
+
 local function FillRow(row, index, ref, entry, y, waypoint, width)
     local a, si = entry.a, ref.si
     local text, have, need, hint = T.Action(a)
     if entry.text then text = entry.text end
     -- "Accept X" unter "Annehmen: X" wiederholt nur den Titel: weglassen
-    if a[1] == "accept" or a[1] == "turnin" then hint = nil end
+    if a[1] == "accept" or a[1] == "turnin" or entry.noHint then hint = nil end
+    -- von der Automatik ausgenommen (PvP, Eskorte): sagen, dass du selbst klicken musst
+    if a.na and ns.db.autoQuest then hint = ns.L["By hand: the automation leaves this quest to you."] end
     local done
     if a[1] == "goto" then
         done = P.Done(a)
@@ -689,7 +704,7 @@ local function Render(view)
             local npc, hasGoto
             -- kein NPC: anklickbares Objekt aus den Hinweisen ("{pick:Beached Sea Turtle}") als Ziel nennen
             local object
-            for _, h in ipairs(ref.route.s[ref.si].h or {}) do
+            for _, h in ipairs(P.Hints(ref.route.s[ref.si], player)) do
                 object = object or h:match("{pick:(.-)}")
             end
             -- Ein Schritt, eine Wegzeile: Rundgänge haben mehrere Wegpunkte, gezeigt wird nur der aktuelle
@@ -715,6 +730,25 @@ local function Render(view)
             if hasGoto and not shownGoto then
                 for _, entry in ipairs(actions) do if entry.a[1] == "goto" then shownGoto = entry end end
             end
+            -- Wegtext statt "Gehe zu <Zone>": der eigene Text der Wegzeile, sonst der des nächsten späteren
+            -- Wegpunkts im Schritt ("Run up here for a shortcut" beschreibt die ganze Wegfolge). Sonst stünde
+            -- die Zone da, obwohl du schon dort bist (Abkürzung Ashenvale, 2026-11-23). Für alle Abschnitte
+            -- des Schritts gleich. Nur schlichte, kurze Texte: Warnungen und lange Anweisungen ({warn:...},
+            -- Logout-Skip) gelten oft erst am späteren Ort und bleiben Hinweis wie bisher.
+            local stepText
+            -- Hinweise aus: der Text der Anleitung erscheint auch nicht als Zeile (wie vorher "Gehe zu <Zone>")
+            if shownGoto and ns.db.hints then
+                local after = false
+                for _, entry in ipairs(actions) do
+                    if entry == shownGoto then after = true end
+                    if after and not stepText and entry.a[1] == "goto" and entry.a.t then stepText = entry.a.t end
+                end
+                -- reine Ziffern/Satzzeichen (Datenfehler "1" in Zephras Isle) sagen nichts: Zone bleibt
+                if stepText and (stepText:find("{", 1, true) or stepText:find("|", 1, true)
+                    or stepText:find("^[%d%s%p]*$") or #stepText:gsub("[\128-\191]", "") > STEP_TEXT_MAX) then
+                    stepText = nil
+                end
+            end
             if firstMob and #mobs > 1 then
                 firstMob.text = ns.F("Enemies: %s", Colored(HEX_BAD, table.concat(mobs, ", ")))
             end
@@ -722,6 +756,9 @@ local function Render(view)
                 local text = T.Action(entry.a)
                 if entry.a[1] == "goto" and entry ~= shownGoto then text = nil end
                 if (entry.a[1] == "mob" or entry.a[1] == "unitscan") and entry ~= firstMob then text = nil end
+                -- Abbrechen einer Quest, die nicht (mehr) im Log ist: nichts zu tun, keine Zeile
+                if entry.a[1] == "abandon" and P.Done(entry.a) then text = nil end
+                if Foreign(entry.a, ref.route) then text = nil end
                 if not npc and not object and mobs[1] and entry == shownGoto and not entry.a.t then
                     -- Jagdgebiet: sagen, wen du dort suchst, statt nur die Zone zu nennen
                     entry.text = ns.F("Go to %s", Colored(HEX_BAD, mobs[1]))
@@ -735,6 +772,10 @@ local function Render(view)
                     end
                 elseif object and entry.a[1] == "goto" and not entry.a.t then
                     entry.text = ns.F("Go to %s", Colored(HEX_ACCENT, object))
+                elseif stepText and entry == shownGoto and not mobs[1] and not object then
+                    -- NPC hat Vorrang (Zweig davor), ebenso Objekt und Jagdgebiet
+                    entry.text = stepText
+                    entry.noHint = true -- eigener Text steht schon in der Zeile, nicht noch einmal darunter
                 end
                 -- Stockwerk ansagen: die Koordinate stimmt, aber das Ziel liegt über oder unter dir
                 local floor = ref.route.s[ref.si].fl
@@ -780,9 +821,10 @@ local function Render(view)
         -- Alle Hinweise des Schritts (höchstens hintCount), nicht nur der erste: "Klicke das Objekt an" steht
         -- oft erst an zweiter Stelle. Hinweise mit einem anklickbaren Objekt zuerst.
         local tipText
-        if main and main.h and ns.db.hints then
+        local mainHints = main and P.Hints(main, S.Player()) or {}
+        if #mainHints > 0 and ns.db.hints then
             local first, rest = {}, {}
-            for _, h in ipairs(main.h) do
+            for _, h in ipairs(mainHints) do
                 if h:find("{pick:", 1, true) then first[#first + 1] = h else rest[#rest + 1] = h end
             end
             for _, h in ipairs(rest) do first[#first + 1] = h end
@@ -804,6 +846,9 @@ local function Render(view)
             local lines = {}
             for _, e in ipairs(P.Actions(route.s[nextSi], player)) do
                 local text = T.Action(e.a)
+                -- Abbrechen einer Quest, die nicht im Log ist: auch in der Vorschau keine Zeile
+                if e.a[1] == "abandon" and P.Done(e.a) then text = nil end
+                if Foreign(e.a, route) then text = nil end
                 if text and P.BLOCKING[e.a[1]] and #lines < 2 then lines[#lines + 1] = text end
             end
             if #lines > 0 then
@@ -835,10 +880,19 @@ local function Render(view)
     PlaceMark()
 end
 
-ns.On("VIEW", function(view) ns.Guard("Panel", Render, view) end)
+-- Verstecktes Fenster: nicht zeichnen (sonst jede Sekunde Hunderte Frame-Aufrufe, Audit 2026-11-23), aber die
+-- Boni weiter auswerten, damit die Meldungen "Bonus verloren" kommen. Beim Zeigen zeichnet es neu (Build).
+ns.On("VIEW", function(view)
+    if panel and not panel:IsShown() then
+        ns.Guard("Panel", ns.Bonus.Tiles)
+        return
+    end
+    ns.Guard("Panel", Render, view)
+end)
 
 -------------------------------------------------------------------------------
--- Routenwahl und Dungeon-Vorbereitung: eine Liste im selben Aufklapp-Fenster
+-- Routenwahl: Aufklapp-Liste über dem Routen-Knopf (die Dungeon-Vorbereitung hat ein eigenes Fenster,
+-- UI/Dungeons.lua). Schließt bei Klick daneben und mit Escape.
 --   Eintrag: text, right (Zahl rechts), current (gewählt), muted (erledigt), fn (Klick), keep (Liste bleibt
 --   offen), tip (Tooltip füllen), gap (Abstand danach)
 -------------------------------------------------------------------------------
@@ -846,11 +900,15 @@ local function ShowList(anchor, entries)
     if not picker then
         picker = CreateFrame("Frame", "UltimaRoutePicker", panel)
         picker:SetFrameStrata("DIALOG")
-        picker:SetClampedToScreen(true) -- die Dungeon-Liste ist lang: nie über den Bildschirmrand
+        picker:SetClampedToScreen(true) -- nie über den Bildschirmrand
         ns.Round(picker, "shadow", 24, { 0, 0, 0, 0.6 }, "BACKGROUND", -1, 14)
         ns.Round(picker, "round", TH.radius.panel, C.panel, "BACKGROUND")
         ns.Round(picker, "ring", TH.radius.panel, C.cardBorder, "BORDER")
         picker.buttons = {}
+        ns.CloseOnClickOutside(picker, function()
+            return { panel.buttonByKey and panel.buttonByKey.route, ns.MinimapButton and ns.MinimapButton() }
+        end)
+        if UISpecialFrames then table.insert(UISpecialFrames, "UltimaRoutePicker") end -- Escape schließt
     end
     for _, b in ipairs(picker.buttons) do b:Hide() end
     local y = -8
@@ -905,52 +963,10 @@ local function ShowList(anchor, entries)
     picker:Show()
 end
 
--- Dungeon-Vorbereitung: je Dungeon die Quests, die es dafür gibt; rechts, wie viele erledigt sind
-local function DungeonEntries()
-    local entries = {}
-    local current = ns.cdb.route
-    -- in einer Vorbereitung: der Rückweg zur Leveling-Route steht oben
-    local route = current and R.Get(current)
-    local back = ns.cdb.returnRoute and R.Get(ns.cdb.returnRoute)
-    if R.IsBonus(route) and back then
-        entries[#entries + 1] = { text = ns.F("Back to %s", R.DisplayName(back)), gap = true, fn = function() R.EndBonus() end }
-    end
-    for _, d in ipairs(R.DungeonList()) do
-        local finished = d.done >= d.total
-        entries[#entries + 1] = {
-            text = d.name .. (d.range and ("  " .. Colored(HEX_MUTED, d.range)) or ""),
-            right = ns.F("%d of %d done", d.done, d.total),
-            current = current == d.route.id,
-            muted = finished,
-            fn = function()
-                R.StartBonus(d.route.id)
-                print(ns.PREFIX .. ns.F("Dungeon quests for %s started. Your route continues afterwards.", d.name))
-            end,
-            tip = function(tooltip)
-                tooltip:SetText(d.name, 1, 1, 1, 1, true)
-                for _, q in ipairs(R.DungeonQuests(d.route)) do
-                    local c = S.TurnedIn(q.q) and C.text3 or (S.OnQuest(q.q) and C.text or C.text2)
-                    tooltip:AddLine(T.Action(q.a), c[1], c[2], c[3], true)
-                end
-                tooltip:AddLine(ns.L["Grey: done. White: in your quest log."], C.text3[1], C.text3[2], C.text3[3], true)
-            end,
-        }
-    end
-    if #entries == 0 then
-        entries[1] = { text = ns.L["No dungeon quests for your faction."], muted = true, fn = function() end }
-    end
-    return entries
-end
-
-local function ToggleDungeons(anchor)
-    if picker and picker:IsShown() and picker.mode == "dungeons" then picker:Hide() return end
-    ShowList(anchor, DungeonEntries())
-    picker.mode = "dungeons"
-end
-
 local function TogglePicker(anchor)
-    -- nur die eigene Liste schließen; ist die Dungeon-Liste offen, wechselt der Knopf zur Routenliste
-    if picker and picker:IsShown() and picker.mode ~= "dungeons" then picker:Hide() return end
+    if picker and picker:IsShown() then picker:Hide() return end
+    -- Routenwahl und Dungeon-Auswahl schließen einander: immer nur eine der beiden ist offen
+    if ns.HideDungeonPicker then ns.HideDungeonPicker() end
     local player = S.Player()
     local entries = {}
     local route = ns.cdb.route and R.Get(ns.cdb.route)
@@ -958,8 +974,7 @@ local function TogglePicker(anchor)
     if R.IsBonus(route) and back then
         entries[#entries + 1] = { text = ns.F("Back to %s", R.DisplayName(back)), fn = function() R.EndBonus() end }
     end
-    entries[#entries + 1] = { text = ns.L["Prepare a dungeon"], keep = true,
-        fn = function() ShowList(anchor, DungeonEntries()); picker.mode = "dungeons" end }
+    entries[#entries + 1] = { text = ns.L["Prepare a dungeon"], fn = function() ns.ToggleDungeonPicker() end }
     entries[#entries + 1] = { text = ns.L["Automatic for your level"], fn = function() R.AutoSelect(true) end }
     entries[#entries + 1] = { text = (ns.db.routeKind == "dungeonroute" and ns.L["Dungeon routes: on"] or ns.L["Dungeon routes: off"]),
         gap = true,
@@ -967,15 +982,15 @@ local function TogglePicker(anchor)
             ns.db.routeKind = ns.db.routeKind == "dungeonroute" and "route" or "dungeonroute"
             R.AutoSelect(true)
         end }
+    -- nur Routen des gewählten Typs (Schalter "Dungeon-Routen" darüber, Optionen, Willkommensfenster): sonst
+    -- stünde jede Route zweimal da, einmal ohne und einmal mit Dungeons
     local current = ns.cdb.route
-    for _, kind in ipairs({ "route", "dungeonroute" }) do
-        for _, r in ipairs(R.Candidates(player, kind)) do
-            if r.hi >= player.level - 1 and r.lo <= player.level + 3 then
-                local tags = (kind == "dungeonroute" and "  " .. Colored(HEX_MUTED, ns.L["Dungeon"]) or "")
-                    .. (r.era and "  " .. Colored(HEX_MUTED, ns.L["Classic"]) or "")
-                entries[#entries + 1] = { text = r.n .. tags, current = current == r.id,
-                    fn = function() R.Load(r.id) end }
-            end
+    local kind = ns.db.routeKind == "dungeonroute" and "dungeonroute" or "route"
+    for _, r in ipairs(R.Candidates(player, kind)) do
+        if r.hi >= player.level - 1 and r.lo <= player.level + 3 then
+            local tags = (kind == "dungeonroute" and "  " .. Colored(HEX_MUTED, ns.L["Dungeon"]) or "")
+            entries[#entries + 1] = { text = r.n .. tags, current = current == r.id,
+                fn = function() R.Load(r.id) end }
         end
     end
     ShowList(anchor, entries)
@@ -991,7 +1006,7 @@ local function PanelReady()
     return true
 end
 ns.ToggleRoutePicker = function() if PanelReady() then TogglePicker(panel.listButton) end end
-ns.ToggleDungeonPicker = function() if PanelReady() then ToggleDungeons(panel.listButton) end end
+ns.HideRoutePicker = function() if picker then picker:Hide() end end
 
 -------------------------------------------------------------------------------
 -- Aufbau
@@ -1128,9 +1143,15 @@ local function Build()
     ns.Round(panel.buttons, "round", TH.radius.panel, C.card, "BACKGROUND")
     local actions = {
         back = function() if ns.view then R.Back(ns.view) ns.RequestUpdate() end end,
-        skip = function() if ns.view and ns.view.main then R.Skip(ns.view.main) ns.RequestUpdate() end end,
+        skip = function()
+            local view = ns.view
+            if not (view and view.main) then return end
+            -- Nachholen läuft: die wartende Abgabe zurückstellen statt sie zu überspringen (Audit 2026-11-23)
+            if view.catchup and view.catchup.q then R.Postpone(view.main, view.catchup.q) else R.Skip(view.main) end
+            ns.RequestUpdate()
+        end,
         route = function(self) TogglePicker(self) end,
-        dungeon = function(self) ToggleDungeons(self) end,
+        dungeon = function() ns.ToggleDungeonPicker() end,
         arrow = function(self)
             ns.ToggleArrow()
             self:SetActive(ns.db.arrow.shown)
@@ -1179,6 +1200,8 @@ local function Build()
     -- Auswertung (VIEW) neu gezeichnet
     StartSlide()
     ns.panel = panel
+    -- nach dem Verstecken zeigt das Fenster gleich den aktuellen Stand (versteckt zeichnet es nicht)
+    panel:HookScript("OnShow", function() ns.Guard("Panel", Render) end)
     Render()
 end
 

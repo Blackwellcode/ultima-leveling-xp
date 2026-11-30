@@ -14,7 +14,7 @@ cd "$ROOT"
 DIST="$ROOT/dist"
 ADDONS_WIN="${ULTIMA_ADDONS:-E:\\World of Warcraft\\_forever_\\Interface\\AddOns}"
 NAME=UltimaLevelingXP
-VERSION=2.6.0
+VERSION=2.7.0
 DEPLOY=0; PACKAGE=0
 for a in "$@"; do
     case "$a" in
@@ -34,6 +34,7 @@ lua tools/verify-db.lua > /dev/null || { lua tools/verify-db.lua | grep FEHLER; 
 echo "Datenbank ok"
 # Eigene Guides (tools/guides): jede Quest muss es fuer die Fraktion des Guides geben (QuestieDB)
 lua tools/check-guides-faction.lua || fail "Fraktionspruefung eigene Guides"
+lua tools/check-class-leaks.lua > /dev/null || { lua tools/check-class-leaks.lua | tail -1; fail "Klassen-/Rassenpruefung"; }
 
 # 2. Syntax und Tests
 for f in $(find src -name '*.lua'); do luac -p "$f" || fail "Syntaxfehler in $f"; done
@@ -44,6 +45,16 @@ echo "luac ok: $(find src -name '*.lua' | wc -l) Dateien"
 LUA52=$(grep -nE '(^|[^[:alnum:]_])goto[[:space:]]+[[:alpha:]_]|::[[:alpha:]_][[:alnum:]_]*::|[^-/]//[^/]|[[:alnum:]_)] *(<<|>>) *[[:alnum:]_(]|utf8\.|table\.(unpack|pack)|<(const|close)>' $(find src -name '*.lua') | grep -vE '^[^:]+:[0-9]+:[[:space:]]*--' || true)
 [ -z "$LUA52" ] || { echo "$LUA52"; fail "Sprachmittel ab Lua 5.2 in src (das Spiel nutzt Lua 5.1)"; }
 echo "Lua 5.1: keine Sprachmittel ab 5.2 gefunden"
+# Statische Prüfung (luacheck, Einstellungen in .luacheckrc): ungenutzte Variablen, versehentliche globale Namen,
+# unbekannte Spiel-Funktionen (Tippfehler). Ohne luacheck auf diesem Rechner: Hinweis, kein Abbruch.
+LUACHECK="${ULTIMA_LUACHECK:-$(command -v luacheck || true)}"
+[ -n "$LUACHECK" ] || { [ -x /f/extern/luacheck/luacheck.exe ] && LUACHECK=/f/extern/luacheck/luacheck.exe; }
+if [ -n "$LUACHECK" ]; then
+    "$LUACHECK" src --no-color --formatter plain || fail "luacheck"
+    echo "luacheck ok"
+else
+    echo "luacheck nicht gefunden, statische Prüfung übersprungen"
+fi
 # Testlogs im Projekt (dist/.logs, ignoriert), nicht im System-Temp
 LOGS="$DIST/.logs"
 mkdir -p "$LOGS"
@@ -51,6 +62,12 @@ for t in test-engine test-ui test-locale test-talents test-paths; do
     lua "tools/$t.lua" > "$LOGS/$t.log" 2>&1 || { cat "$LOGS/$t.log"; fail "$t"; }
     echo "$t ok: $(grep -E ' OK( |$)' "$LOGS/$t.log" | grep -cv '^Alle') Pruefungen"
     rm -f "$LOGS/$t.log"
+done
+# Reise-Simulator je Fraktion (docs/KONZEPT-REISE.md): Szenarien müssen grün sein, die Messung steht im Log
+for f in A H; do
+    lua tools/test-travel.lua "$f" --report 0 > "$LOGS/travel-$f.log" 2>&1 || { cat "$LOGS/travel-$f.log"; fail "test-travel $f"; }
+    echo "test-travel $f ok: $(grep -E '^  Ankunft:' "$LOGS/travel-$f.log" | sed 's/^ *//')"
+    rm -f "$LOGS/travel-$f.log"
 done
 rmdir "$LOGS" 2>/dev/null || true
 
@@ -66,7 +83,7 @@ cp assets/branding/*.tga "$MAIN/Textures/"
 # Schriften des Hausstils (Barlow, SIL OFL) mit Lizenztext im media-Ordner
 mkdir -p "$MAIN/media"
 cp assets/fonts/BarlowCondensed-SemiBold.ttf assets/fonts/Barlow-Medium.ttf assets/fonts/OFL.txt "$MAIN/media/"
-mkdir -p "$MAIN/Data" && cp data/Travel.lua data/Flights.lua data/Talents.lua "$MAIN/Data/"
+mkdir -p "$MAIN/Data" && cp data/Travel.lua data/Chains.lua data/Flights.lua data/Talents.lua "$MAIN/Data/"
 cp assets/CREDITS.txt assets/LICENSE-DATA.txt assets/LICENSE.txt "$MAIN/"
 {
     cat <<EOF
@@ -112,6 +129,7 @@ Engine\\Travel.lua
 Engine\\Paths.lua
 Engine\\Talents.lua
 Data\\Travel.lua
+Data\\Chains.lua
 Data\\Flights.lua
 Data\\Talents.lua
 Data\\Extra.lua
@@ -120,6 +138,7 @@ Auto.lua
 Loot.lua
 UI\\Bonus.lua
 UI\\Panel.lua
+UI\\Dungeons.lua
 UI\\Item.lua
 Assist.lua
 UI\\Nav.lua

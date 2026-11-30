@@ -356,9 +356,15 @@ local function ResetCategory(category)
     for _, opt in ipairs(category.options) do
         if opt.path then
             local value = Default(opt.path)
-            if type(value) ~= "table" then Set(opt.path, value) end
+            local changed = false
+            if type(value) ~= "table" then
+                changed = Get(opt.path) ~= value
+                Set(opt.path, value)
+            end
             if opt.chosen then ns.db[opt.chosen] = nil end
-            if opt.after then after[#after + 1] = opt.after end
+            -- Folgeaktion nur, wenn sich der Wert wirklich ändert: sonst wählte "Seite zurücksetzen" jedes Mal
+            -- die Route neu (Audit 2026-11-23)
+            if opt.after and changed then after[#after + 1] = opt.after end
         end
     end
     ns.ApplySettings()

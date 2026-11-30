@@ -1,5 +1,56 @@
 # Changelog
 
+## 2.7.0 (2026-11-30)
+
+- Hints, side steps and optional steps meant for one class or race now show only for that class or race. Before,
+  for example, a Paladin was told to save Liferoot for the Warrior-only Whirlwind Axe quest.
+- Objective, turn-in and collect lines of quests your character can never get (another class's quest, the other
+  faction's quest) are hidden instead of shown greyed out. Quests the route picks up later stay visible.
+- Skyborne start zone: quests of the other faction are no longer offered.
+- Hunters get the 40-40 Dustwallow Marsh route.
+- Catch-up steps never lead into steps of another class, race or faction.
+- A turn-in carried over from an earlier route no longer disappears because of another class's step.
+- New dungeon picker: the gate button opens a window with one tile per dungeon, showing the dungeon's loading
+  screen from the game, the minimum level of its quests and your progress (done, in your quest log). Dungeons
+  you can start now come first, then the ones that need a higher level, each sorted by level. Hover a tile for
+  every quest with its minimum level; quests above your level are shown in yellow. A running preparation is
+  marked, and "Back to <route>" leaves it.
+- Minimum quest levels for all dungeon preparations, from the quest database for WoW Forever.
+- The route list and the new dungeon picker close when you click anywhere else, and with Escape.
+- Each quest route now exists only once: the Classic duplicates are gone, the WoW Forever version stays.
+  A character that was on a Classic duplicate continues with the WoW Forever route of the same name.
+- The route list shows only the route type you chose: routes with dungeons appear only while "Dungeon routes"
+  is on, and then instead of the plain routes.
+- Dungeons whose quests are all handed in move to the end of their section.
+- Dungeons whose open quests are all grey for you (little XP) get their own section, "Hardly worth it", based on
+  the game's own grey limit.
+- Level conditions of the route data are read correctly: a step marked "skip from level N" no longer waits until
+  you reach level N, and steps meant only for higher levels no longer show up too early.
+- Item count conditions such as "fewer than 20 water" were reversed; they now work as written.
+- Group steps stay optional: they show a hint and you can skip them with > when you play alone.
+- The hidden window no longer redraws every second; lost bonuses are still announced.
+- More conditions of the route data work: "skip if you know this spell" no longer forces you to train it,
+  Hearthstone steps are skipped while the Hearthstone is on cooldown, money and subzone conditions, and steps for
+  the way without a dungeon. Steps meant only for other seasons, self-found or other XP rates are gone
+  (1985 steps), and the first step of the Skyborne start route is back.
+- A postponed turn-in is no longer forgotten when its step only briefly does not apply.
+- Quests that were not offered are tried again after you hand in another quest, not only after a level up.
+- With a catch-up step shown, > postpones the waiting turn-in instead of skipping it.
+- "Reset this page" in the options only picks a new route if the route type really changed.
+- Buff food is recognised in Russian, Korean and Chinese clients.
+- Translated clients (German, French, Spanish, Portuguese, Chinese): travel steps that need knowledge the travel
+  planner lacks (boat, tunnel, elevator, ...) now stay in the route, as in the English client. Before, the
+  translated hint hid that knowledge and the planner could skip such a step.
+- Quest chains come from the quest database for WoW Forever. Before, a chain read backwards from the route data
+  could make a follow-up quest count as done (e.g. in Uldaman), so it silently disappeared.
+- Buff and reputation conditions of the route data work: steps that need a buff or a reputation level wait for it,
+  steps that only apply with or without a buff or reputation are shown or skipped accordingly. In combat, when the
+  game hides these values, Ultima decides nothing.
+- After a flight, only the flight step to the place you actually flew to counts as done. Before, any landing
+  ticked off the first open flight step.
+- After a loading screen, Ultima waits until your quest log is loaded before it skips or postpones anything.
+  Quest objectives that are still loading no longer count as open.
+
 ## 2.6.0 (2026-11-21)
 
 - Paths learn from you: Ultima remembers where you walk (account-wide) and uses those stretches for the dots

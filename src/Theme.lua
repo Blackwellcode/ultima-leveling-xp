@@ -1,5 +1,6 @@
 -- Masterwork 1.0.0 · house: blackwellcode 1.2.0 · signature: the route rail with the ember step
 -- critique: pending the in-game screenshot review
+-- waive R9 · UI/Dungeons.lua centre anchor · only when the Ultima window is hidden; otherwise the dungeon picker opens beside it
 -- Alle Farben, Schriften, Größen und Medienpfade des Addons stehen hier. Frame-Code nennt nur Tokens.
 local addonName, ns = ...
 local T = {}

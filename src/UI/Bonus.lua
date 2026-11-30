@@ -282,6 +282,9 @@ end
 
 -- Ganzes Wort: "satt" soll nicht in "Sattel" treffen
 local function HasWord(text, word)
+    -- Kyrillisch, Koreanisch, Chinesisch: Luas Wortgrenze kennt nur ASCII-Buchstaben und träfe nie (Audit H11);
+    -- dort ohne Wortgrenze suchen
+    if word:find("[\128-\255]") then return text:find(word, 1, true) ~= nil end
     local pattern = "%f[%w]" .. word:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0") .. "%f[%W]"
     return text:find(pattern) ~= nil
 end

@@ -1,5 +1,6 @@
 -- Quest-Automatik: nimmt Quests der angezeigten Schritte an und gibt sie ab. Nur Quests, die die Route
 -- gerade verlangt; alles andere bleibt dir überlassen. Umschalt gedrückt halten setzt die Automatik aus.
+-- Quests, die die Quelle von der Automatik ausnimmt (a.na: PvP-Markierung, Eskorten ...), bleiben Handarbeit.
 -- Belohnungen mit Auswahl (mehr als ein Gegenstand) wählt Ultima nie selbst.
 -- Jede Entscheidung landet kurz im Protokoll ns.db.autoLog (die letzten 40 Zeilen, in den gespeicherten
 -- Daten): damit lässt sich nachvollziehen, warum die Automatik bei einem NPC etwas tat oder nicht.
@@ -35,23 +36,29 @@ end
 -- Quests der angezeigten Schritte: accept[q] = true, turnin[q] = true; names[q] = Titel (Spiel, sonst Daten)
 local function Wanted()
     local accept, turnin, names = {}, {}, {}
+    local manual = { accept = {}, turnin = {} }
     local view = ns.view
-    if not (view and view.route) then return accept, turnin, names end
+    if not (view and view.route) then return accept, turnin, names, manual end
     local player = S.Player()
     for _, ref in ipairs(R.Shown(view, false)) do
         for _, entry in ipairs(P.Actions(ref.route.s[ref.si], player)) do
             local a = entry.a
             if a.q and (a[1] == "accept" or a[1] == "turnin") then
                 if a[1] == "accept" then accept[a.q] = true else turnin[a.q] = true end
+                if a.na then manual[a[1]][a.q] = true end
                 names[a.q] = names[a.q] or S.QuestTitle(a.q) or DataTitle(a)
             end
         end
     end
-    return accept, turnin, names
-end
-
-local function Active()
-    return ns.db and ns.db.autoQuest and not IsShiftKeyDown()
+    -- Sperre gewinnt, auch wenn ein anderer gezeigter Schritt dieselbe Quest ohne Sperre führt
+    for q in pairs(manual.accept) do accept[q] = nil end
+    for q in pairs(manual.turnin) do turnin[q] = nil end
+    for _, kind in ipairs({ "accept", "turnin" }) do -- feste Liste: die Schleife legt neue Schlüssel in manual an
+        local titles = {}
+        for q in pairs(manual[kind]) do if names[q] then titles[names[q]] = true end end
+        manual[kind .. "Titles"] = titles
+    end
+    return accept, turnin, names, manual
 end
 
 -- Gesprächsfenster mit Questliste (neue Art, mit Quest-IDs)
@@ -88,15 +95,16 @@ local function OnGreeting()
         Log("QUEST_GREETING", "ohne Titel-Abfrage, nichts getan")
         return
     end
-    local accept, turnin, names = Wanted()
-    local function Titles(set)
+    local accept, turnin, names, manual = Wanted()
+    -- nur Titel bekannt: heißt eine gesperrte Quest genauso, wählt die Automatik nicht
+    local function Titles(set, blocked)
         local t = {}
         for q in pairs(set) do
-            if names[q] then t[names[q]] = q end
+            if names[q] and not (blocked and blocked[names[q]]) then t[names[q]] = q end
         end
         return t
     end
-    local turninTitles, acceptTitles = Titles(turnin), Titles(accept)
+    local turninTitles, acceptTitles = Titles(turnin, manual.turninTitles), Titles(accept, manual.acceptTitles)
     local seen = {}
     for i = 1, GetNumActiveQuests() do
         local title, complete = GetActiveTitle(i)
@@ -121,22 +129,26 @@ local function OnGreeting()
 end
 
 local function OnDetail()
-    local accept = Wanted()
+    local accept, _, _, manual = Wanted()
     local q = GetQuestID and GetQuestID()
     if q and accept[q] then
         Log("QUEST_DETAIL", "Annahme " .. q)
         AcceptQuest()
+    elseif q and manual.accept[q] then
+        Log("QUEST_DETAIL", "Annahme " .. q .. " nur von Hand (Sperre der Route)")
     else
         Log("QUEST_DETAIL", ("nichts: Quest %s, Route will annehmen %s"):format(tostring(q), Ids(accept)))
     end
 end
 
 local function OnProgress()
-    local _, turnin = Wanted()
+    local _, turnin, _, manual = Wanted()
     local q = GetQuestID and GetQuestID()
     if q and turnin[q] and IsQuestCompletable() then
         Log("QUEST_PROGRESS", "Abgabe " .. q)
         CompleteQuest()
+    elseif q and manual.turnin[q] then
+        Log("QUEST_PROGRESS", "Abgabe " .. q .. " nur von Hand (Sperre der Route)")
     else
         Log("QUEST_PROGRESS", ("nichts: Quest %s, Route will abgeben %s"):format(tostring(q), Ids(turnin)))
     end

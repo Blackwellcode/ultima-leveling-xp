@@ -38,7 +38,7 @@ for _, f in ipairs(LOCALE_FILES) do assert(loadfile("src/Locale/" .. f .. ".lua"
 -- 1. Jeder im Code benutzte Schlüssel steht in der englischen Haupttabelle
 -------------------------------------------------------------------------------
 local en = ns.LOCALES.enUS
--- Schl�sselsuche liegt in tools/locale-keys.lua (kennt auch die Daten-Eintr�ge des Optionsfensters)
+-- Schl�sselsuche liegt in tools/locale-keys.lua (kennt auch die Daten-Eintr�ge des Optionsfensters)
 local missingEn = {}
 local used, usedF = dofile("tools/locale-keys.lua").Used()
 for k, path in pairs(used) do if en[k] == nil then missingEn[#missingEn + 1] = k .. " (" .. path .. ")" end end
@@ -149,6 +149,16 @@ local germanHint = ds.s[4].h and ds.s[4].h[1]
 check("Routen-Hinweis übersetzt (16-19 Darkshore, Schritt 4)", germanHint and germanHint ~= englishHint,
     tostring(englishHint) .. " -> " .. tostring(germanHint))
 check("Routenname übersetzt", ds.n ~= "16-19 Darkshore", ds.n)
+-- Audit H8: der englische Text bleibt neben der Übersetzung erhalten (Reisewissen wie "boat" sucht die Engine dort)
+check("Englischer Hinweis bleibt als hEn erhalten", ds.s[4].hEn ~= nil and ds.s[4].hEn[1] == englishHint,
+    tostring(ds.s[4].hEn and ds.s[4].hEn[1]))
+local tEn, tDe
+for _, s in ipairs(ds.s) do
+    for _, a in ipairs(s.a) do
+        if a.tEn and not tEn then tEn, tDe = a.tEn, a.t end
+    end
+end
+check("Englischer Handlungstext bleibt als tEn erhalten", tEn ~= nil and tEn ~= tDe, tostring(tEn) .. " / " .. tostring(tDe))
 check("Routen-ID bleibt englisch (gespeicherter Fortschritt)", ds.id == "A:route:16-19 Darkshore")
 -- Englischer Client lädt kein Sprach-Addon
 loadedAddon = nil
