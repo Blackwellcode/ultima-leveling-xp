@@ -22,6 +22,7 @@ local DEFAULTS = {
         hints = true,          -- Hinweistexte unter den Handlungen zeigen
         hintCount = 3,         -- so viele Hinweise je Schritt
         showNext = true,       -- Vorschau auf den nächsten Schritt
+        questInfo = true,      -- Kurzbeschreibung je Quest (Questziel-Text des Spiels)
         autoQuest = true,      -- Quests der Route automatisch annehmen und abgeben (Umschalt setzt aus)
         autoTrain = true,      -- beim Lehrer die verlangten Zauber kaufen
         autoFly = true,        -- beim Flugmeister das Ziel wählen

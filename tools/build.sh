@@ -14,7 +14,7 @@ cd "$ROOT"
 DIST="$ROOT/dist"
 ADDONS_WIN="${ULTIMA_ADDONS:-E:\\World of Warcraft\\_forever_\\Interface\\AddOns}"
 NAME=UltimaLevelingXP
-VERSION=2.7.0
+VERSION=2.8.0
 DEPLOY=0; PACKAGE=0
 for a in "$@"; do
     case "$a" in
@@ -83,7 +83,7 @@ cp assets/branding/*.tga "$MAIN/Textures/"
 # Schriften des Hausstils (Barlow, SIL OFL) mit Lizenztext im media-Ordner
 mkdir -p "$MAIN/media"
 cp assets/fonts/BarlowCondensed-SemiBold.ttf assets/fonts/Barlow-Medium.ttf assets/fonts/OFL.txt "$MAIN/media/"
-mkdir -p "$MAIN/Data" && cp data/Travel.lua data/Chains.lua data/Flights.lua data/Talents.lua "$MAIN/Data/"
+mkdir -p "$MAIN/Data" && cp data/Travel.lua data/Walk.lua data/Chains.lua data/Flights.lua data/Talents.lua "$MAIN/Data/"
 cp assets/CREDITS.txt assets/LICENSE-DATA.txt assets/LICENSE.txt "$MAIN/"
 {
     cat <<EOF
@@ -127,8 +127,10 @@ Engine\\Text.lua
 Engine\\Runner.lua
 Engine\\Travel.lua
 Engine\\Paths.lua
+Engine\\Zones.lua
 Engine\\Talents.lua
 Data\\Travel.lua
+Data\\Walk.lua
 Data\\Chains.lua
 Data\\Flights.lua
 Data\\Talents.lua
@@ -139,6 +141,7 @@ Loot.lua
 UI\\Bonus.lua
 UI\\Panel.lua
 UI\\Dungeons.lua
+UI\\Navi.lua
 UI\\Item.lua
 Assist.lua
 UI\\Nav.lua

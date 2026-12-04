@@ -1,11 +1,18 @@
 -- Navigationspfeil im Hausstil: runde Graphitscheibe mit der Pfeilspitze im Akzent, darunter die Entfernung
 -- als Zahl und die Laufzeit klein. Bei Kontinentwechsel führt er zum Hafen (ns.Travel), auf der Überfahrt
 -- zeigt er das Schiff. Verschiebbar mit der Maus.
+-- Steht "Ruhestein benutzen" an (Schritt am Ziel oder Reiseplan), zeigt die Scheibe den Ruhestein als Knopf: ein
+-- Klick benutzt ihn. Der Knopf ist geschützt (SecureActionButton); damit gilt auch der Pfeil im Kampf als geschützt:
+-- Zeigen, Verstecken, Größe und Verschieben warten bis nach dem Kampf.
 local _, ns = ...
 local S = ns.State
 local HBD = LibStub and LibStub("HereBeDragons-2.0", true)
 
 local arrow
+local HEARTHSTONE = 6948
+-- je Auswertung (VIEW): offene Ruhestein-Handlung, Ruhestein in den Taschen, Text der Aufforderung
+local hearthStep, hearthOwned, hearthText = false, false, nil
+local pendingApply, pendingReset = false, false
 
 local Clock, Meters = ns.Clock, ns.Meters
 
@@ -25,6 +32,43 @@ local function SetDial(self, shown)
     self.ring:SetShown(shown)
 end
 
+-- Ruhestein-Knopf gewünscht: Reiseplan wartet auf den Ruhestein, oder der Schritt sagt "Ruhestein benutzen" und
+-- es gibt keinen Wegpunkt mehr davor
+local function WantHearth(target)
+    if not hearthOwned then return false end
+    if ns.Nav.onRide then return ns.Nav.rideIcon == "home" and not ns.Nav.flyTo end
+    return hearthStep and target == nil
+end
+
+-- Sichtbarkeit ändert sich nur außerhalb des Kampfes. Im Kampf blendet der Sichtbarkeitstreiber des Spiels die Hülle
+-- samt Knopf aus (kein Klick ins Leere, der Ruhestein wirkt im Kampf ohnehin nicht); die Scheibe zeigt dann wieder
+-- Pfeil, Schiff oder Häkchen. Rückgabe: Knopf ist sichtbar und gilt
+local function ApplyHearth(self, want)
+    local b = self.hearth
+    local combat = InCombatLockdown()
+    if b:IsShown() ~= want and not combat then b:SetShown(want) end
+    b.active = want and b:IsShown() and not combat
+    return b.active
+end
+
+-- Ziehen beenden (nur ein begonnenes, nur außerhalb des Kampfes: der Pfeil ist geschützt)
+local function StopDrag(self)
+    if not self.moving then return end
+    self.moving = nil
+    self:StopMovingOrSizing()
+    local point, _, relPoint, x, y = self:GetPoint()
+    ns.db.arrow.point = { point, relPoint, x, y }
+end
+
+local function UpdateHearthCooldown(b)
+    local start, duration = S.Cooldown("item", HEARTHSTONE, true)
+    if start and duration and duration > 0 then
+        b.cd:SetCooldown(start, duration)
+    elseif b.cd.Clear then
+        b.cd:Clear()
+    end
+end
+
 local function Update(self, elapsed)
     self.t = (self.t or 0) + elapsed
     if self.t < 0.03 then return end
@@ -32,6 +76,13 @@ local function Update(self, elapsed)
     SetDial(self, true)
     -- Ziel kommt aus der Navigation: Zwischenpunkte des Wegnetzes, Hafen oder Routen-Wegpunkt
     local target = ns.Nav.Target()
+    if ApplyHearth(self, WantHearth(target)) then
+        self.tex:Hide()
+        self.check:Hide()
+        self.ship:Hide()
+        SetLabel(self, hearthText or ns.L["Use your Hearthstone"])
+        return
+    end
     if ns.Nav.onRide then
         self.tex:Hide()
         self.check:Hide()
@@ -104,6 +155,49 @@ local function Update(self, elapsed)
     SetLabel(self, Meters(total), Clock(total / ns.RunSpeed()))
 end
 
+local function BuildHearth()
+    -- Hülle mit Sichtbarkeitstreiber: im Kampf versteckt das Spiel sie selbst (geschützt erlaubt)
+    local holder = CreateFrame("Frame", nil, arrow)
+    holder:SetAllPoints(arrow)
+    if RegisterStateDriver then RegisterStateDriver(holder, "visibility", "[combat] hide; show") end
+    arrow.hearthHolder = holder
+    local b = CreateFrame("Button", "UltimaHearthButton", holder, "SecureActionButtonTemplate")
+    b:SetSize(44, 44)
+    b:SetPoint("CENTER")
+    b:RegisterForClicks("AnyUp", "AnyDown")
+    b:SetAttribute("type", "item")
+    b:SetAttribute("item", "item:" .. HEARTHSTONE)
+    b.icon = ns.Icon(b, 40)
+    b.icon:SetPoint("CENTER")
+    b.icon:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(HEARTHSTONE))
+        or "Interface/Icons/INV_Misc_Rune_01")
+    b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+    b.cd:SetAllPoints(b.icon)
+    b:SetScript("OnEnter", function(self)
+        if not self.active then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(HEARTHSTONE)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:Hide()
+    b:RegisterEvent("BAG_UPDATE_COOLDOWN")
+    -- nach dem Kampf nachholen, was im Kampf am geschützten Pfeil nicht geändert werden durfte
+    b:RegisterEvent("PLAYER_REGEN_ENABLED")
+    -- Kampfbeginn mitten im Ziehen: jetzt noch beenden, einen Moment später ist der Pfeil gesperrt (wie das Fenster)
+    b:RegisterEvent("PLAYER_REGEN_DISABLED")
+    b:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_REGEN_DISABLED" then
+            ns.Guard("Arrow", StopDrag, arrow)
+        elseif event == "PLAYER_REGEN_ENABLED" then
+            if pendingApply then ns.Guard("Arrow", ns.ApplyArrow, pendingReset) end
+        else
+            ns.Guard("Arrow", UpdateHearthCooldown, self)
+        end
+    end)
+    arrow.hearth = b
+end
+
 local function Build()
     arrow = CreateFrame("Frame", "UltimaArrow", UIParent)
     arrow:SetSize(74, 74)
@@ -113,11 +207,14 @@ local function Build()
     arrow:EnableMouse(true)
     arrow:RegisterForDrag("LeftButton")
     arrow:SetClampedToScreen(true)
-    arrow:SetScript("OnDragStart", arrow.StartMoving)
+    -- im Kampf nicht verschieben: der Ruhestein-Knopf macht den Pfeil zum geschützten Rahmen
+    arrow:SetScript("OnDragStart", function(self)
+        if InCombatLockdown() then return end
+        self.moving = true
+        self:StartMoving()
+    end)
     arrow:SetScript("OnDragStop", function(self)
-        self:StopMovingOrSizing()
-        local point, _, relPoint, x, y = self:GetPoint()
-        ns.db.arrow.point = { point, relPoint, x, y }
+        if not InCombatLockdown() then StopDrag(self) end
     end)
     -- Scheibe 74 px in der Fläche des Hauses, Rand in der Linienfarbe
     arrow.dial = ns.Round(arrow, "circle", 37, ns.COLORS.panel, "BACKGROUND")
@@ -148,21 +245,37 @@ local function Build()
     arrow.time = ns.Label(arrow.pill, ns.Theme.size.small, ns.COLORS.text3, "OVERLAY", "Medium")
     arrow.time:SetPoint("TOP", arrow.dist, "BOTTOM", 0, -1)
     arrow.time:SetJustifyH("CENTER")
+    BuildHearth()
     arrow:SetScript("OnUpdate", function(self, elapsed) ns.Guard("Arrow", Update, self, elapsed) end)
     arrow:SetShown(ns.db.arrow.shown)
 end
 
 ns.On("READY", Build)
+ns.On("VIEW", function(view)
+    hearthStep = ns.Runner.OpenHearth(view)
+    hearthOwned = S.ItemCount(HEARTHSTONE) > 0
+    local bound = S.BindLocation()
+    hearthText = bound and ns.F("Use your Hearthstone (to %s)", bound) or nil
+    if arrow and arrow.hearth then UpdateHearthCooldown(arrow.hearth) end
+end)
 
 -- Größe (eigene Stufe mal automatischer Maßstab), Sichtbarkeit und bei Bedarf die Ausgangslage
 function ns.ApplyArrow(resetPosition)
     if not arrow then return end
     local db = ns.db
-    arrow:SetScale(db.arrow.scale * (db.window.autoScale and db.window.scale or 1))
-    arrow:SetShown(db.arrow.shown)
     -- Knopf im Panel mitziehen: der Pfeil lässt sich auch per Befehl, Minimap und Optionen schalten
     local button = ns.panel and ns.panel.buttonByKey and ns.panel.buttonByKey.arrow
     if button and button.SetActive then button:SetActive(db.arrow.shown) end
+    -- geschützt (Ruhestein-Knopf): im Kampf merken, nach dem Kampf anwenden
+    if InCombatLockdown() then
+        pendingApply = true
+        pendingReset = pendingReset or (resetPosition and true or false)
+        return
+    end
+    resetPosition = resetPosition or pendingReset
+    pendingApply, pendingReset = false, false
+    arrow:SetScale(db.arrow.scale * (db.window.autoScale and db.window.scale or 1))
+    arrow:SetShown(db.arrow.shown)
     if resetPosition then
         arrow:ClearAllPoints()
         arrow:SetPoint("TOP", UIParent, "TOP", 0, -140)

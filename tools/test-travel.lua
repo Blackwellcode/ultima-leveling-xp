@@ -103,6 +103,9 @@ local onTaxi = false
 UnitOnTaxi = function() return onTaxi end
 
 assert(loadfile("data/Travel.lua"))()
+-- Zonenübergänge (data/Walk.lua) stehen in Zonen-Prozent; die grobe Umrechnung unten legt sie tausende Yards neben
+-- den echten Ort. Der Simulator rechnet Fußwege deshalb mit der Luftlinie (Zonenweg: tools/test-ui.lua, feste Weltpunkte).
+UltimaWalkData = {}
 assert(loadfile("data/Flights.lua"))()
 local ns = {}
 for _, f in ipairs({ "Core.lua", "Locale/Locale.lua", "Locale/enUS.lua", "Theme.lua", "Kit.lua", "Settings.lua",

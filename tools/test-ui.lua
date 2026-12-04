@@ -24,6 +24,8 @@ local function P(name) local o = { _n = name }
     if k == "GetStringHeight" then return function() return 14 end end
     if k == "GetStringWidth" then return function() return 40 end end
     if k == "GetEffectiveScale" then return function() return 1 end end
+    if k == "GetFrameLevel" then return function() return 1 end end
+    if k == "SetAttribute" then return function(s, key, v) s._attr = s._attr or {}; s._attr[key] = v end end
     if k == "GetWidth" then return function() return 356 end end
     if k == "GetPoint" then return function() return "TOP", nil, "TOP", 0, 0 end end
     if k == "SetFont" then return function(s, path, size) s._font = path; s._size = size end end
@@ -65,6 +67,7 @@ local testNow = 0
 GetTime = function() return testNow end; UIErrorsFrame = { AddMessage = function() end }
 C_Container = { GetContainerNumSlots = function() return 0 end, GetContainerItemInfo = function() return nil end }
 InCombatLockdown = function() return false end; debugprofilestop = function() return 0 end
+RegisterStateDriver = function(f, state, cond) f._driver = state .. ":" .. cond end
 C_NamePlate = { GetNamePlates = function() return {} end, GetNamePlateForUnit = function() end }
 C_AddOns = { IsAddOnLoaded = function() return false end,
   LoadAddOn = function(name)
@@ -89,12 +92,16 @@ LibStub = function(name)
   if name == "LibDBIcon-1.0" then return { Register = function(_, n) icons.name = n end, Show = function() icons.hidden = false end, Hide = function() icons.hidden = true end } end
 end
 
-assert(loadfile("data/Travel.lua"))()
+assert(loadfile("data/Travel.lua"))(); assert(loadfile("data/Walk.lua"))()
+-- Zonenübergänge: der Karten-Mock meldet immer Westfall und rechnet Zonen-Prozent grob um; mit echten Übergängen
+-- rechnete der Planer hier Unsinn. Aus, außer im Block "Fußwege zwischen Zonen" (eigene Daten, echte nur gelesen).
+local REAL_WALK = UltimaWalkData
+UltimaWalkData = {}
 assert(loadfile("data/Flights.lua"))()
 local ns = {}
 for _, f in ipairs({ "Core.lua", "Locale/Locale.lua", "Locale/enUS.lua", "Locale/deDE.lua", "Locale/frFR.lua", "Theme.lua", "Kit.lua", "Settings.lua", "Engine/Conditions.lua", "Engine/State.lua", "Engine/Progress.lua",
-    "Engine/Text.lua", "Engine/Runner.lua", "Engine/Travel.lua", "Engine/Paths.lua", "Engine/Talents.lua", "Data/Extra.lua", "Live.lua",
-    "Auto.lua", "Loot.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
+    "Engine/Text.lua", "Engine/Runner.lua", "Engine/Travel.lua", "Engine/Paths.lua", "Engine/Zones.lua", "Engine/Talents.lua", "Data/Extra.lua", "Live.lua",
+    "Auto.lua", "Loot.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Navi.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
     "UI/Minimap.lua", "UI/Plates.lua", "UI/Talents.lua", "UI/Options.lua", "UI/Welcome.lua", "Slash.lua" }) do
   assert(loadfile("src/" .. f))("UltimaLevelingXP", ns)
 end
@@ -558,6 +565,42 @@ do
   end
   check("Hardcore: 1324 im normalen Reich nur einmal (von drei Varianten), gesperrt", tn ~= nil and shownBoth == 1
     and locked == 1, shownBoth .. " Schritte, " .. locked .. " gesperrt")
+  -- Bericht 2026-12-04: Questgeber in der Nähe in beliebiger Reihenfolge (R.NearbyAccepts)
+  do
+    local S = ns.State
+    local dist, manualBefore = S.Distance, ns.cdb.manual
+    S.Distance = function(a) return a.d end
+    local route = { id = "nah", s = {
+      { a = { { "goto", d = 5 }, { "accept", q = 990001 } } },          -- 1 aktueller Schritt
+      { a = { { "accept", q = 990002 } } },                              -- 2 erbt den Ort, nah
+      { a = { { "goto", d = 40 }, { "accept", q = 990003, na = true } } }, -- 3 nah, gesperrt
+      { a = { { "goto", d = 30 }, { "accept", q = 990004 } } },          -- 4 nah, übersprungen
+      { a = { { "goto", d = 900 }, { "accept", q = 990005 } } },         -- 5 fern
+      { a = { { "accept", q = 990006 } } },                              -- 6 erbt fern
+    } }
+    ns.cdb.manual = { nah = { [4] = true } }
+    local got = {}
+    for _, a in ipairs(ns.Runner.NearbyAccepts({ route = route, main = 1 }, S.Player())) do got[#got + 1] = a.q end
+    local seen = table.concat(got, ",")
+    check("Nähe: kommende Annahmen in der Nähe zählen, ferne und übersprungene nicht", seen == "990002,990003", seen)
+    got = {}
+    for _, a in ipairs(ns.Runner.NearbyAccepts({ route = route, main = 2 }, S.Player())) do got[#got + 1] = a.q end
+    check("Nähe: Schritt ohne goto erbt den Ort davor", table.concat(got, ",") == "990003", table.concat(got, ","))
+    check("Nähe: ohne angezeigten Schritt leer", #ns.Runner.NearbyAccepts({ route = route }, S.Player()) == 0)
+    S.Distance = function() return nil end
+    check("Nähe: unbekannte Entfernung zählt nicht", #ns.Runner.NearbyAccepts({ route = route, main = 1 }, S.Player()) == 0)
+    ns.cdb.manual = manualBefore
+    S.Distance = dist
+    -- Automatik nimmt eine Quest eines späteren Schritts in der Nähe an, Sperre (na) gilt auch dort
+    local nearby = ns.Runner.NearbyAccepts
+    Show({ "accept", q = 4763 })
+    ns.Runner.NearbyAccepts = function() return { { "accept", q = 990002 }, { "accept", q = 990003, na = true } } end
+    did = {}; questId = 990002; fire("QUEST_DETAIL")
+    check("Automatik: Quest eines späteren Schritts in der Nähe wird angenommen", did[1] == "AcceptQuest 990002", table.concat(did, ", "))
+    did = {}; questId = 990003; fire("QUEST_DETAIL")
+    check("Automatik: gesperrte Quest in der Nähe bleibt Handarbeit", #did == 0, table.concat(did, ", "))
+    ns.Runner.NearbyAccepts = nearby
+  end
   ns.Runner.Shown, C_GossipInfo.GetAvailableQuests = shownBefore, gossip
 end
 
@@ -790,6 +833,85 @@ check("Reise: Ruhestein auf Abklingzeit wird nicht vorgeschlagen", not (hp2 and 
 GetBindLocation = function() return "Goldshire" end
 C_Item.GetItemCount = function() return 0 end
 ns.cdb.taxi = {}
+-- Fußwege zwischen Zonen über Zonenübergänge statt Luftlinie (Bericht 2026-12-02): Ziel in den Schimmernden Ebenen,
+-- bekannt Theramore und Thalanaar. Luftlinie liegt Theramore näher, zu Fuß führt der Weg aber über das Brachland und
+-- den Großen Aufzug; Thalanaar grenzt direkt an Tausend Nadeln. Übergänge hier als feste Weltpunkte.
+do
+  local realWP, realData, realMap = ns.State.WorldPoint, UltimaWalkData, C_Map.GetBestMapForUnit
+  local world = {}
+  local function Cross(m1, x1, y1, m2, x2, y2)
+    local i = #world + 1
+    world[m1 .. ":" .. i .. ":1"] = { x1, y1 }
+    world[m2 .. ":" .. i .. ":2"] = { x2, y2 }
+    return { m1, i, 1, m2, i, 2 }
+  end
+  UltimaWalkData = {
+    Cross(1444, -900, -4450, 1441, -1000, -4550),   -- Feralas - Tausend Nadeln bei Thalanaar
+    Cross(1445, -3000, -3300, 1413, -2900, -3200),  -- Düstermarschen - Brachland
+    Cross(1413, -1500, -4000, 1441, -1600, -4100),  -- Brachland - Tausend Nadeln (Großer Aufzug)
+  }
+  -- Kreuzungen Prozent-Schlüssel -> fester Weltpunkt; alles andere wie bisher
+  ns.State.WorldPoint = function(a)
+    local w = not a.w and a.m and world[a.m .. ":" .. tostring(a.x) .. ":" .. tostring(a.y)]
+    if w then return w[1], w[2], 1 end
+    return realWP(a)
+  end
+  ns.Travel.ResetWalk()
+  C_Map.GetBestMapForUnit = function() return 1439 end
+  local flats = { "goto", m = 1441, x = -3865, y = -6225, w = true, ci = 1 }
+  -- Luftlinie gegen Zonenweg
+  local thal, thera = UltimaFlightData.A[31], UltimaFlightData.A[32]
+  local dThal = ns.Travel.WalkDistance(1, thal.x, thal.y, flats.x, flats.y, thal.m, 1441)
+  local dThera = ns.Travel.WalkDistance(1, thera.x, thera.y, flats.x, flats.y, thera.m, 1441)
+  check("Fußweg: Flugpunkte tragen ihre Karte (Thalanaar Feralas, Theramore Düstermarschen)", thal.m == 1444 and thera.m == 1445,
+    tostring(thal.m) .. "/" .. tostring(thera.m))
+  check("Fußweg: zu den Schimmernden Ebenen ist Thalanaar näher als Theramore", dThal < dThera,
+    ("Thalanaar %.0f yd, Theramore %.0f yd"):format(dThal, dThera))
+  check("Fußweg: in derselben Zone und ohne Karte bleibt die Luftlinie",
+    ns.Travel.WalkDistance(1, 0, 0, 300, 400, 1441, 1441) == 500 and ns.Travel.WalkDistance(1, 0, 0, 300, 400, nil, 1441) == 500)
+  check("Fußweg: Zonen ohne Übergang in den Daten -> Luftlinie", ns.Travel.WalkDistance(1, 0, 0, 300, 400, 1447, 1441) == 500)
+  -- Filter: Paare über 1000 Yards (Schiff, Tod, Sprung) und Welt-/Kontinentkarten bilden keinen Übergang
+  local synth = UltimaWalkData
+  UltimaWalkData = {
+    { 1440, 0, 0, 1442, 0, 1500, 1 },        -- 1500 yd: verworfen
+    { 1414, 0, 0, 1442, 100, 0, 1 },         -- Kontinentkarte: verworfen
+    { 1440, 5000, 0, 1442, 5100, 0, 1 },     -- 100 yd: gilt
+  }
+  ns.Travel.ResetWalk()
+  local viaNear = ns.Travel.WalkDistance(1, 0, 0, 0, 1500, 1440, 1442)
+  check("Fußweg: Übergang über 1000 yd zählt nicht, der nahe gilt (Umweg)", viaNear > 9000,
+    ("%.0f yd"):format(viaNear))
+  check("Fußweg: Kontinentkarte ist keine Zone", ns.Travel.WalkDistance(1, 0, 0, 100, 0, 1414, 1442) == 100)
+  UltimaWalkData = synth
+  ns.Travel.ResetWalk()
+  -- Planer: von Auberdine aus, bekannt Auberdine, Feathermoon, Thalanaar, Theramore -> Flug nach Thalanaar (mit Luftlinie
+  -- wäre es Theramore: Direktflug 675 s plus 462 s Fußweg gegen 635 s Flug plus 658 s Fußweg)
+  local taxi = ns.cdb.taxi
+  ns.cdb.taxi = { ["Auberdine, Darkshore"] = true, ["Feathermoon, Feralas"] = true, ["Thalanaar, Feralas"] = true,
+    ["Theramore, Dustwallow Marsh"] = true }
+  local saveX, saveY, saveC = playerPos[1], playerPos[2], playerPos[3]
+  local auberdine = UltimaFlightData.A[26]
+  playerPos[1], playerPos[2], playerPos[3] = auberdine.x, auberdine.y, 1
+  ns.Travel.Plan(flats)
+  check("Reise: Schimmernde Ebenen -> Flug nach Thalanaar, nicht Theramore", ns.Travel.flyTarget == "Thalanaar, Feralas",
+    tostring(ns.Travel.flyTarget))
+  ns.cdb.taxi = taxi
+  playerPos[1], playerPos[2], playerPos[3] = saveX, saveY, saveC
+  ns.State.WorldPoint, UltimaWalkData, C_Map.GetBestMapForUnit = realWP, realData, realMap
+  ns.Travel.ResetWalk()
+  -- echte Daten (Weltpunkte der Routen): Stormwind liegt in der Stadt, Tausend Nadeln grenzt an Feralas und Tanaris
+  check("Fußweg: Flugpunkt Stormwind trägt die Stadtkarte", UltimaFlightData.A[2].m == 1453, tostring(UltimaFlightData.A[2].m))
+  local function Links(a, b)
+    for _, c in ipairs(REAL_WALK) do
+      if c[7] and ((c[1] == a and c[4] == b) or (c[1] == b and c[4] == a)) then return true end
+    end
+    return false
+  end
+  check("Fußweg: echte Übergänge Tausend Nadeln - Feralas und - Tanaris (Weltpunkte)", Links(1441, 1444) and Links(1441, 1446))
+  local noCont = true
+  for _, c in ipairs(REAL_WALK) do if c[1] == 1414 or c[4] == 1414 or c[1] == 1415 or c[4] == 1415 then noCont = false end end
+  check("Fußweg: keine Kontinentkarten in den Übergängen", noCont)
+end
 
 -- Ruhestein schon vorher gebunden (kein HEARTHSTONE_BOUND im Schritt): Wetlands 23-24, "Set your Hearthstone
 -- to Menethil Harbor" ohne bindlocation in der Quelle. Gebunden in Menethil -> erledigt, sonst offen.
@@ -988,6 +1110,270 @@ do
   ns.Runner.Shown, ns.Runner.Evaluate = before, realEval
   C_QuestLog.IsOnQuest, C_QuestLog.IsQuestFlaggedCompleted = onLog, turned
   ns.Update()
+end
+-- Quest-Items und Kurzbeschreibung (Auftrag 2026-12-02): Sammel-Zeile zeigt das Item mit Tooltip und Link;
+-- unter der ersten Zeile einer angenommenen Quest steht ihr Questziel-Text aus dem Questlog (Client-Sprache)
+do
+  local before, realEval = ns.Runner.Shown, ns.Runner.Evaluate
+  local onLog, turned = C_QuestLog.IsOnQuest, C_QuestLog.IsQuestFlaggedCompleted
+  local realIndex, realText, realSelect, realSel = C_QuestLog.GetLogIndexForQuestID, GetQuestLogQuestText, SelectQuestLogEntry, GetQuestLogSelection
+  local realModified, realTip, realCount, realQI = HandleModifiedItemClick, GameTooltip, C_Item.GetItemCount, ns.db.questInfo
+  local goalText = "Sammelt 8 Gnollpfoten und bringt sie zu Wachmann Thomas nach Elwynn."
+  local st = { a = { { "collect", i = 782, n = 8, q = 47 }, { "complete", q = 47, o = 1, t = "Gnollpfoten" },
+    { "turnin", q = 47, t = "Turn in Gold Dust Exchange" } } }
+  ns.Runner.Shown = function() return { { route = { id = "ti", s = { st } }, si = 1, kind = "main" } } end
+  ns.Runner.Evaluate = function() return { route = { id = "ti", s = { st }, n = "T" }, main = 1, lead = {}, sticky = {}, with = {}, open = {}, waiting = 0 } end
+  C_QuestLog.IsOnQuest = function(q) return q == 47 end
+  C_QuestLog.IsQuestFlaggedCompleted = function() return false end
+  C_Item.GetItemCount = function() return 2 end
+  -- moderne Abfrage: Index aus der Quest-ID, Text mit Index
+  local selected
+  C_QuestLog.GetLogIndexForQuestID = function(q) return q == 47 and 5 or nil end
+  GetQuestLogQuestText = function(i) if i == 5 then return "Lange Beschreibung", goalText end return nil end
+  ns.db.questInfo = true
+  ns.Update()
+  local function Shown()
+    local itemBtn, goals = nil, {}
+    for _, f in ipairs(created) do
+      if f.itemId and f._shown then itemBtn = f end
+      if f.goal and f._shown and f.goal._shown then goals[#goals + 1] = f.goal._text end
+    end
+    return itemBtn, goals
+  end
+  local itemBtn, goals = Shown()
+  check("Quest-Item: Sammel-Zeile zeigt das Item-Symbol", itemBtn ~= nil and itemBtn.itemId == 782, tostring(itemBtn and itemBtn.itemId))
+  check("Kurzbeschreibung: einmal je Quest unter ihrer Zeile", #goals == 1 and goals[1] == goalText, #goals .. ": " .. tostring(goals[1]))
+  -- Tooltip zeigt das Item, Shift-Klick verlinkt
+  local tipItem, linked
+  GameTooltip = setmetatable({ SetItemByID = function(_, id) tipItem = id end }, { __index = function() return function() end end })
+  HandleModifiedItemClick = function(link) linked = link; return true end
+  local infoBefore = C_Item.GetItemInfo
+  C_Item.GetItemInfo = function(id) return "Gnollpfote", "|cffffffff|Hitem:" .. id .. "::::::::|h[Gnollpfote]|h|r" end
+  if itemBtn then
+    itemBtn._OnEnter(itemBtn)
+    itemBtn._OnClick(itemBtn, "LeftButton")
+  end
+  check("Quest-Item: Tooltip zeigt das Item", tipItem == 782, tostring(tipItem))
+  check("Quest-Item: Klick mit Umschalt/Strg geht an das Spiel (Link, Anprobe)", type(linked) == "string" and linked:find("|Hitem:782", 1, true) ~= nil, tostring(linked))
+  C_Item.GetItemInfo = infoBefore
+  GameTooltip = realTip
+  -- alte Abfrage: Text nur über die Auswahl; die Auswahl wird zurückgesetzt
+  C_QuestLog.GetLogIndexForQuestID = nil
+  GetQuestLogIndexByID = function(q) return q == 47 and 7 or 0 end
+  GetQuestLogSelection = function() return 2 end
+  SelectQuestLogEntry = function(i) selected = i end
+  GetQuestLogQuestText = function(i) if i == nil and selected == 7 then return "Lang", goalText .. " (alt)" end return nil end
+  ns.Text.ResetGoals()
+  ns.Update()
+  _, goals = Shown()
+  check("Kurzbeschreibung: alte Questlog-Abfrage, Auswahl zurückgesetzt", goals[1] == goalText .. " (alt)" and selected == 2,
+    tostring(goals[1]) .. ", Auswahl " .. tostring(selected))
+  -- Client überhört den Index und liefert die gewählte Quest: Text kommt trotzdem von der eigenen Quest
+  -- (Release-Prüfung 2026-12-04)
+  selected = 2
+  GetQuestLogSelection = function() return selected end
+  GetQuestLogQuestText = function() return "x", selected == 7 and goalText or "Text einer anderen Quest" end
+  C_QuestLog.GetLogIndexForQuestID = function() return 7 end
+  ns.Text.ResetGoals()
+  ns.Update()
+  _, goals = Shown()
+  check("Kurzbeschreibung: Client ohne Index-Argument liefert nicht den Text der gewählten Quest",
+    goals[1] == goalText and selected == 2, tostring(goals[1]) .. ", Auswahl " .. tostring(selected))
+  GetQuestLogSelection = function() return 2 end
+  -- Kürzung: lange Texte enden an einer Wortgrenze mit Auslassung
+  local long = ("Töte die Gnolle im Wald und sammle ihre Pfoten. "):rep(8)
+  C_QuestLog.GetLogIndexForQuestID = function() return 5 end
+  GetQuestLogQuestText = function() return "x", long end
+  ns.Text.ResetGoals()
+  ns.Update()
+  _, goals = Shown()
+  check("Kurzbeschreibung: gekürzt auf höchstens 160 Zeichen, Ende mit Auslassung",
+    goals[1] ~= nil and utf8.len(goals[1]) <= 161 and goals[1]:sub(-3) == "…", tostring(goals[1] and utf8.len(goals[1])))
+  -- Sammeln erledigt, Abgabe offen: Beschreibung wandert an die erste offene Zeile (Code-Prüfung 2026-12-02)
+  C_QuestLog.GetLogIndexForQuestID = function() return 5 end
+  GetQuestLogQuestText = function() return "x", goalText end
+  ns.Text.ResetGoals()
+  C_Item.GetItemCount = function() return 8 end
+  C_QuestLog.IsComplete = function(q) return q == 47 end
+  ns.Update()
+  _, goals = Shown()
+  check("Kurzbeschreibung: Sammeln erledigt -> steht an der offenen Abgabe", #goals == 1 and goals[1] == goalText, #goals .. " sichtbar")
+  C_QuestLog.IsComplete = nil
+  C_Item.GetItemCount = function() return 2 end
+  -- leerer Zieltext: gemerkt, Auswahl im Questlog höchstens einmal je Quest umgestellt
+  local textCalls, selects = 0, 0
+  GetQuestLogQuestText = function() textCalls = textCalls + 1; return "x", "" end
+  SelectQuestLogEntry = function() selects = selects + 1 end
+  GetQuestLogSelection = function() return 0 end
+  ns.Text.ResetGoals()
+  for _ = 1, 5 do ns.Update() end
+  check("Kurzbeschreibung: leerer Text wird nicht jede Sekunde neu gelesen", textCalls <= 2 and selects <= 2,
+    textCalls .. " Abfragen, " .. selects .. " Auswahlwechsel")
+  -- Klick ohne geladenen Link: nichts in den Chat, Daten anfordern
+  local requested, linked2 = nil, nil
+  local realInfo, realReq = C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID
+  C_Item.GetItemInfo = function() return nil end
+  C_Item.RequestLoadItemDataByID = function(id) requested = id end
+  HandleModifiedItemClick = function(link) linked2 = link; return true end
+  ns.Update()
+  itemBtn = Shown()
+  if itemBtn then itemBtn._OnClick(itemBtn, "LeftButton") end
+  check("Quest-Item: ohne geladenen Link kein Rohtext im Chat, Daten angefordert", linked2 == nil and requested == 782,
+    tostring(linked2) .. " / " .. tostring(requested))
+  C_Item.GetItemInfo, C_Item.RequestLoadItemDataByID = realInfo, realReq
+  -- Symbol im Datentext und Item-Knopf: kein doppeltes Symbol
+  st.a[1] = { "use", i = 9241, t = "Use the |T133056:0|t[Sacred Mallet] on the altar" }
+  ns.Update()
+  local useRow
+  for _, f in ipairs(created) do
+    if f.itemId == 9241 and f._shown then useRow = true end
+  end
+  local doubled = false
+  for _, f in ipairs(created) do
+    if f.icon and f.text and f._shown and type(f.text._text) == "string" and f.text._text:find("Sacred Mallet", 1, true)
+      and f.text._text:find("|T", 1, true) then doubled = true end
+  end
+  check("Quest-Item: Symbol im Text entfällt, wenn der Item-Knopf es zeigt", useRow == true and not doubled)
+  st.a[1] = { "collect", i = 782, n = 8, q = 47 }
+  -- abgeschaltet: keine Beschreibung, Item bleibt
+  ns.db.questInfo = false
+  ns.Update()
+  itemBtn, goals = Shown()
+  check("Kurzbeschreibung: Schalter aus blendet sie aus, Item bleibt", #goals == 0 and itemBtn ~= nil, #goals .. " Beschreibungen")
+  -- Quest nicht im Log: keine Beschreibung (nichts zu lesen)
+  ns.db.questInfo = true
+  C_QuestLog.IsOnQuest = function() return false end
+  ns.Update()
+  _, goals = Shown()
+  check("Kurzbeschreibung: nur für angenommene Quests", #goals == 0, #goals .. " Beschreibungen")
+  ns.Runner.Shown, ns.Runner.Evaluate = before, realEval
+  C_QuestLog.IsOnQuest, C_QuestLog.IsQuestFlaggedCompleted = onLog, turned
+  C_QuestLog.GetLogIndexForQuestID, GetQuestLogQuestText, SelectQuestLogEntry, GetQuestLogSelection = realIndex, realText, realSelect, realSel
+  HandleModifiedItemClick, C_Item.GetItemCount, ns.db.questInfo = realModified, realCount, realQI
+  ns.Text.ResetGoals()
+  ns.Update()
+end
+-- Ruhestein als Knopf (Auftrag 2026-12-02): steht "Ruhestein benutzen" an, zeigt der Pfeil statt der Richtung den
+-- Ruhestein als geschützten Knopf, ebenso die Zeile im Fenster und die Ruhestein-Etappe des Reiseplans
+do
+  local before, realEval, realCount, realPlan = ns.Runner.Shown, ns.Runner.Evaluate, C_Item.GetItemCount, ns.Travel.Plan
+  local arrowBtn, rowBtn = UltimaHearthButton, UltimaHearthRowButton
+  check("Ruhestein: Knöpfe für Pfeil und Fenster gebaut", arrowBtn ~= nil and rowBtn ~= nil)
+  local st = { a = { { "hs" } } }
+  ns.Runner.Shown = function() return { { route = { id = "th", s = { st } }, si = 1, kind = "main" } } end
+  ns.Runner.Evaluate = function() return { route = { id = "th", s = { st }, n = "T" }, main = 1, lead = {}, sticky = {}, with = {}, open = {}, waiting = 0 } end
+  local bags = 1
+  C_Item.GetItemCount = function(i) if i == 6948 then return bags end return 0 end
+  -- Lage der Symbole: das Fenster liegt bei (100, 500), jedes sichtbare Symbol mittig bei (130, 480)
+  p.GetLeft = function() return 100 end
+  p.GetTop = function() return 500 end
+  local placed
+  rowBtn.SetPoint = function(_, point, rel, relPoint, x, y) placed = { point, rel, relPoint, x, y } end
+  local function Visible(f)
+    -- Texturen sind im Spiel ohne Show sichtbar; nur ausdrücklich versteckte nicht
+    f.IsVisible = function(s) return s._shown ~= false end
+    f.GetCenter = function() return 130, 480 end
+  end
+  for _, f in ipairs(created) do if f.item then Visible(f.item) end end
+  ns.Update()
+  for _, f in ipairs(created) do if f.item then Visible(f.item) end end
+  ns.Update()
+  local hearthRow
+  for _, f in ipairs(created) do if f.itemId == 6948 and f._shown then hearthRow = f end end
+  check("Ruhestein: Zeile zeigt das Ruhestein-Symbol", hearthRow ~= nil)
+  check("Ruhestein: Knopf im Fenster liegt über dem Symbol", rowBtn._shown == true and placed ~= nil
+    and placed[1] == "CENTER" and placed[2] == p and placed[4] == 30 and placed[5] == -20,
+    placed and (tostring(placed[4]) .. "/" .. tostring(placed[5])) or "nicht gesetzt")
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  check("Ruhestein: Pfeil zeigt den Ruhestein-Knopf statt Richtung oder Häkchen",
+    arrowBtn._shown == true and arrowBtn.active == true and not UltimaArrow.tex._shown and not UltimaArrow.check._shown
+    and UltimaArrow.dist._text == ns.F("Use your Hearthstone (to %s)", "Goldshire"), tostring(UltimaArrow.dist._text))
+  -- Tooltip: das Spiel beschreibt den Ruhestein (mit Bindeort)
+  local tipItem
+  local realTip = GameTooltip
+  GameTooltip = setmetatable({ SetItemByID = function(_, id) tipItem = id end }, { __index = function() return function() end end })
+  arrowBtn._OnEnter(arrowBtn)
+  check("Ruhestein: Tooltip des Pfeil-Knopfs zeigt den Ruhestein", tipItem == 6948, tostring(tipItem))
+  tipItem = nil
+  rowBtn._OnEnter(rowBtn)
+  check("Ruhestein: Tooltip des Zeilen-Knopfs zeigt den Ruhestein", tipItem == 6948, tostring(tipItem))
+  check("Ruhestein: beide Knöpfe benutzen den Ruhestein (Attribute)",
+    arrowBtn._attr and arrowBtn._attr.type == "item" and arrowBtn._attr.item == "item:6948"
+    and rowBtn._attr and rowBtn._attr.type == "item" and rowBtn._attr.item == "item:6948")
+  -- im Kampf versteckt das Spiel die Hüllen beider Knöpfe (Sichtbarkeitstreiber): kein Klickbereich im Kampf
+  local drivers = 0
+  for _, f in ipairs(created) do if f._driver == "visibility:[combat] hide; show" then drivers = drivers + 1 end end
+  check("Ruhestein: Hüllen beider Knöpfe sind im Kampf versteckt (Treiber)", drivers == 2, drivers .. " Treiber")
+  -- im Kampf erledigt: geschützte Knöpfe bleiben geschaltet (Hülle versteckt), die Scheibe zeigt wieder normal
+  InCombatLockdown = function() return true end
+  st.a = { { "complete", q = 47, o = 1 } }
+  ns.Update()
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  check("Ruhestein: im Kampf erledigt -> Knopf nicht angefasst, Scheibe wieder normal",
+    arrowBtn._shown == true and arrowBtn.active == false and UltimaArrow.dist._text ~= ns.F("Use your Hearthstone (to %s)", "Goldshire"),
+    tostring(arrowBtn._shown) .. "/" .. tostring(arrowBtn.active) .. " " .. tostring(UltimaArrow.dist._text))
+  check("Ruhestein: im Kampf Zeilen-Knopf nicht angefasst", rowBtn._shown == true)
+  -- Ziehen: Loslassen im Kampf fasst den geschützten Pfeil nicht an; Kampfbeginn beendet ein laufendes Ziehen
+  local stops = 0
+  UltimaArrow.StartMoving = function() end
+  UltimaArrow.StopMovingOrSizing = function() stops = stops + 1 end
+  UltimaArrow._OnDragStart(UltimaArrow)
+  check("Ruhestein: Ziehen startet im Kampf nicht", not UltimaArrow.moving)
+  InCombatLockdown = function() return false end
+  UltimaArrow._OnDragStart(UltimaArrow)
+  fire("PLAYER_REGEN_DISABLED")
+  local atStart = stops
+  InCombatLockdown = function() return true end
+  UltimaArrow.moving = true -- Loslassen im Kampf darf auch ein noch laufendes Ziehen nicht anfassen
+  UltimaArrow._OnDragStop(UltimaArrow)
+  check("Ruhestein: Kampfbeginn beendet das Ziehen, Loslassen im Kampf nichts", atStart == 1 and stops == 1, atStart .. "/" .. stops .. " Stopps")
+  UltimaArrow.moving = nil
+  UltimaArrow.StartMoving, UltimaArrow.StopMovingOrSizing = nil, nil
+  -- Pfeil ist durch den Knopf geschützt: Aus- und Einblenden im Kampf erst danach
+  local shownBefore = ns.db.arrow.shown
+  ns.db.arrow.shown = false
+  ns.ApplyArrow()
+  check("Ruhestein: Pfeil im Kampf nicht versteckt (geschützt)", UltimaArrow._shown == true)
+  InCombatLockdown = function() return false end
+  fire("PLAYER_REGEN_ENABLED")
+  check("Ruhestein: nach dem Kampf wird Verstecken nachgeholt", UltimaArrow._shown == false)
+  ns.db.arrow.shown = shownBefore
+  ns.ApplyArrow()
+  check("Ruhestein: nach dem Kampf Zeilen-Knopf weg", rowBtn._shown == false)
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  check("Ruhestein: nach dem Kampf Pfeil-Knopf weg", arrowBtn._shown == false)
+  -- kein Ruhestein in den Taschen: kein Knopf
+  st.a = { { "hs" } }
+  bags = 0
+  ns.Update()
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  hearthRow = nil
+  for _, f in ipairs(created) do if f.itemId == 6948 and f._shown then hearthRow = f end end
+  check("Ruhestein: ohne Ruhestein kein Knopf und kein Symbol", hearthRow == nil and not arrowBtn._shown and not rowBtn._shown)
+  -- Reiseplan mit Ruhestein-Etappe: Symbol an der Etappe, Knopf darüber, Pfeil zeigt den Knopf
+  bags = 1
+  st.a = { { "goto", m = 1429, x = 40, y = 60 } }
+  ns.Travel.Plan = function() return { { kind = "ride", icon = "home", text = ns.L["Use your Hearthstone"], done = false } } end
+  for _, f in ipairs(created) do if f.mark then Visible(f.mark) end end
+  placed = nil
+  ns.Update()
+  for _, f in ipairs(created) do if f.mark then Visible(f.mark) end end
+  ns.Update()
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  check("Ruhestein: Reiseetappe trägt den Knopf", rowBtn._shown == true and placed ~= nil, placed and "gesetzt" or "nicht gesetzt")
+  check("Ruhestein: Reiseplan wartet auf Ruhestein -> Pfeil zeigt den Knopf", ns.Nav.onRide == true and arrowBtn._shown == true
+    and arrowBtn.active == true and not UltimaArrow.ship._shown, "onRide=" .. tostring(ns.Nav.onRide))
+  -- schon im Flug (Flugziel bekannt): kein Ruhestein-Knopf
+  ns.Nav.flyTo = "Westfall"
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
+  check("Ruhestein: im Flug kein Ruhestein-Knopf", arrowBtn.active == false)
+  ns.Nav.flyTo = nil
+  GameTooltip = realTip
+  ns.Travel.Plan = realPlan
+  ns.Runner.Shown, ns.Runner.Evaluate, C_Item.GetItemCount = before, realEval, realCount
+  p.GetLeft, p.GetTop, rowBtn.SetPoint = nil, nil, nil
+  ns.Update()
+  UltimaArrow._OnUpdate(UltimaArrow, 1)
 end
 -- Hinweis "<< Warrior" erscheint beim Paladin nicht im Tipp (Whirlwind Axe, Bericht 2026-11-30)
 do
@@ -1782,16 +2168,19 @@ do
   C_QuestLog.IsOnQuest, C_QuestLog.IsQuestFlaggedCompleted = onQuest, flagged
 end
 
--- Knopfleiste: acht Knöpfe aus ns.PANEL_BUTTONS, jeder tut, was die Willkommens-Seite erklärt
+-- Knopfleiste: neun Knöpfe aus ns.PANEL_BUTTONS (seit 2026-12-04 mit Navi), jeder tut, was die Willkommens-Seite erklärt
 do
   local by = UltimaPanel.buttonByKey or {}
   local n = 0
   for _ in pairs(by) do n = n + 1 end
-  check("Knöpfe: acht Knöpfe im Fenster", n == 8 and #ns.PANEL_BUTTONS == 8, n .. " Knöpfe")
+  check("Knöpfe: neun Knöpfe im Fenster", n == 9 and #ns.PANEL_BUTTONS == 9, n .. " Knöpfe")
   if UltimaRoutePicker then UltimaRoutePicker:Hide() end
   by.dungeon._OnClick(by.dungeon)
   check("Knöpfe: Dungeon-Knopf öffnet die Dungeon-Auswahl", UltimaDungeonPicker._shown == true)
   UltimaDungeonPicker:Hide()
+  by.navi._OnClick(by.navi)
+  check("Knöpfe: Navi-Knopf öffnet das Navi", UltimaNavi and UltimaNavi._shown == true)
+  if UltimaNavi then UltimaNavi:Hide() end
   local shownBefore = ns.db.arrow.shown
   by.arrow._OnClick(by.arrow)
   check("Knöpfe: Pfeil-Knopf schaltet den Pfeil", ns.db.arrow.shown == not shownBefore)
@@ -1799,7 +2188,7 @@ do
   UltimaWelcome:Hide()
   by.help._OnClick(by.help)
   check("Knöpfe: Hilfe-Knopf öffnet die Anleitung", UltimaWelcome._shown == true)
-  check("Knöpfe: Anleitung erklärt jeden Knopf", UltimaWelcome.buttonsPage ~= nil and #UltimaWelcome.buttonsPage.items == 8,
+  check("Knöpfe: Anleitung erklärt jeden Knopf", UltimaWelcome.buttonsPage ~= nil and #UltimaWelcome.buttonsPage.items == 9,
     tostring(UltimaWelcome.buttonsPage and #UltimaWelcome.buttonsPage.items))
   UltimaWelcome:Hide()
 end
@@ -1877,7 +2266,25 @@ do
   GameTooltip = tip
   local all = table.concat(lines, " | ")
   check("Dungeon-Auswahl: Tooltip nennt je Quest ihr Mindestlevel", all:find("Quest 2040 (Level 15)", 1, true) ~= nil
-    and all:find("Alle Quests ab Level 16", 1, true) ~= nil and all:find("Gelb: dein Level ist zu niedrig", 1, true) ~= nil, all)
+    and all:find("Alle Quests ab Level 16", 1, true) ~= nil and all:find("Gelb: erledigt", 1, true) ~= nil, all)
+  -- Bericht 2026-12-04: Zustände unterscheidbar (gelb erledigt, grün im Log, rot zu niedrig, weiß offen) mit Zeichen davor
+  check("Dungeon-Auswahl: Tooltip markiert zu niedrige Quest mit !", all:find("! Quest 2040 (Level 15)", 1, true) ~= nil, all)
+  do
+    local st, CC = ns.DungeonQuestState, ns.COLORS
+    local saveT, saveO = ns.State.TurnedIn, ns.State.OnQuest
+    local pl = { level = 10 }
+    ns.State.TurnedIn = function(q) return q == 1 end
+    ns.State.OnQuest = function(q) return q == 2 end
+    local c1, m1 = st({ q = 1, a = {} }, pl)
+    local c2, m2 = st({ q = 2, a = {} }, pl)
+    local c3, m3 = st({ q = 3, a = { lv = 12 } }, pl)
+    local c4, m4 = st({ q = 4, a = { lv = 9 } }, pl)
+    ns.State.TurnedIn, ns.State.OnQuest = saveT, saveO
+    check("Dungeon-Auswahl: Questzustand erledigt=gelb, Log=grün, zu niedrig=rot, offen=weiß",
+      c1 == CC.warn and c2 == CC.ok and c3 == CC.bad and c4 == CC.text
+      and m1:find("ReadyCheck-Ready", 1, true) ~= nil and m2 == "> " and m3 == "! " and m4 == "- ",
+      tostring(m1) .. "/" .. tostring(m2) .. "/" .. tostring(m3) .. "/" .. tostring(m4))
+  end
   -- Bilder: jeder Dungeon der Allianz hat einen Ladebildschirm aus dem Client, Schlüssel unabhängig von der Sprache
   local noArt = {}
   for _, d in ipairs(R.DungeonList()) do
@@ -2664,6 +3071,120 @@ do
   UnitOnTaxi = taxi
   ns.db.trail = {}
   playerPos[1], playerPos[2], playerPos[3] = pos[1], pos[2], pos[3]
+end
+
+-- Bericht 2026-12-04: Reise zu einer Zone (Zones.lua) mit Wegpunkt-Vorrang, Ankunft und Chatbefehl
+do
+  local Z = ns.Zones
+  local tripBefore, playerMap = ns.cdb.travelTo, ns.Travel.PlayerMap
+  Z.Reset()
+  local kalimdor = Z.List(1)
+  check("Zonen: Kalimdor hat wählbare Zonen", #kalimdor > 0, #kalimdor .. " Zonen")
+  local sorted = true
+  for i = 2, #kalimdor do if kalimdor[i - 1].name > kalimdor[i].name then sorted = false end end
+  check("Zonen: Liste nach Namen sortiert", sorted)
+  local pick = kalimdor[1] or { m = -9, name = "-" }
+  ns.Travel.PlayerMap = function() return -1 end
+  check("Zonen: Start setzt das Ziel", Z.Start(pick.m) and Z.Active() == pick.m, tostring(Z.Active()))
+  check("Zonen: unbekannte Zone startet nicht", Z.Start(-5) == false and Z.Active() == pick.m)
+  local goal = Z.Goal()
+  check("Zonen: Ziel ist ein Wegpunkt in der Zone", goal ~= nil and goal[1] == "goto" and goal.m == pick.m, tostring(goal and goal.m))
+  local wp = ns.Runner.Waypoint(ns.view or {})
+  check("Zonen: Reiseziel ersetzt den Routen-Wegpunkt", wp ~= nil and wp.m == pick.m, tostring(wp and wp.m))
+  local outArrive = #out
+  ns.Travel.PlayerMap = function() return pick.m end
+  check("Zonen: Ankunft beendet die Reise", Z.Goal() == nil and Z.Active() == nil, tostring(Z.Active()))
+  check("Zonen: Ankunft steht im Chat", table.concat(out, " | ", outArrive + 1):find(pick.name, 1, true) ~= nil,
+    table.concat(out, " | ", outArrive + 1))
+  ns.Travel.PlayerMap = function() return -1 end
+  local dist = ns.State.Distance
+  Z.Start(pick.m)
+  ns.State.Distance = function() return 30 end
+  check("Zonen: Ankunft auch über 60 Yards Nähe", Z.Goal() == nil and Z.Active() == nil, tostring(Z.Active()))
+  ns.State.Distance = dist
+  local m = Z.Find(pick.name:upper())
+  check("Zonen: Suche per Namen ohne Groß-/Kleinschreibung", m == pick.m, tostring(m))
+  check("Zonen: leere Suche findet nichts", Z.Find("") == nil)
+  SlashCmdList.ULTIMALEVELING("travel " .. pick.name)
+  check("Zonen: /ultima travel <Zone> startet", Z.Active() == pick.m, tostring(Z.Active()))
+  SlashCmdList.ULTIMALEVELING("travel off")
+  check("Zonen: /ultima travel off beendet", Z.Active() == nil, tostring(Z.Active()))
+  local outUnknown = #out
+  SlashCmdList.ULTIMALEVELING("travel gibtesnicht")
+  check("Zonen: unbekannte Zone meldet sich", Z.Active() == nil and #out > outUnknown, tostring(out[#out]))
+
+  -- Navi (Bericht 2026-12-04, „Kachelmenü, Reise wie ein Navi“): Kacheln je Zone mit Level, Abschnitte nach
+  -- deinem Level, Vorschau im Tooltip ohne Eingriff in die Führung, Klick startet, Ziel-Karte mit Beenden
+  local withLevel = 0
+  for _, z in ipairs(Z.List(0)) do if z.lo and z.hi and z.lo <= z.hi then withLevel = withLevel + 1 end end
+  check("Navi: Zonen der Östlichen Königreiche haben Levelbereiche", withLevel >= 10, withLevel .. " mit Level")
+  check("Navi: Ziel einer bekannten Zone ist ein Wegpunkt", (Z.Target(pick.m) or {}).m == pick.m)
+  check("Navi: unbekannte Zone hat kein Ziel", Z.Target(-5) == nil)
+  local G = ns.NaviGroup
+  check("Navi: Gruppen nach Level", G({ lo = 10, hi = 20 }, 15) == "now" and G({ lo = 17, hi = 20 }, 15) == "now"
+    and G({ lo = 18, hi = 25 }, 15) == "higher" and G({ lo = 5, hi = 12 }, 15) == "lower" and G({}, 15) == "other")
+  ns.Travel.flyTarget, ns.Travel.ferry = "unverändert", "unverändert"
+  ns.Travel.Preview(Z.Target(pick.m))
+  check("Navi: Vorschau lässt die laufende Führung unberührt",
+    ns.Travel.flyTarget == "unverändert" and ns.Travel.ferry == "unverändert")
+  local plan = ns.Travel.Plan
+  ns.Travel.Plan = function() ns.Travel.flyTarget = "Vorschau"; error("Testfehler") end
+  local okPreview = pcall(ns.Travel.Preview, Z.Target(pick.m))
+  ns.Travel.Plan = plan
+  check("Navi: Vorschau mit Fehler meldet ihn und stellt die Führung wieder her",
+    okPreview == false and ns.Travel.flyTarget == "unverändert")
+  ns.Travel.flyTarget, ns.Travel.ferry = nil, nil
+  check("Navi: Level-Randwerte (bis 2 über dir passend, Ende unter dir niedriger)",
+    G({ lo = 17, hi = 30 }, 15) == "now" and G({ lo = 18, hi = 30 }, 15) == "higher"
+    and G({ lo = 1, hi = 15 }, 15) == "now" and G({ lo = 1, hi = 14 }, 15) == "lower")
+
+  ns.Travel.PlayerMap = function() return -1 end
+  if UltimaRoutePicker then UltimaRoutePicker:Hide() end
+  ns.ToggleNavi()
+  local win = UltimaNavi
+  check("Navi: Fenster öffnet", win and win._shown == true)
+  local tiles = {}
+  for _, t in ipairs(win and win.tiles or {}) do if t._shown then tiles[#tiles + 1] = t end end
+  check("Navi: eine Kachel je Zone des Kontinents", #tiles == #Z.List(win.ci), #tiles .. " Kacheln")
+  local heads = {}
+  for _, s in ipairs(win.sections) do if s.label._shown then heads[#heads + 1] = s.label._text end end
+  check("Navi: Abschnitte beginnen mit deinem Level", heads[1] ~= nil
+    and (heads[1] == ns.F("For your level (%d)", ns.State.Player().level) or heads[1] == ns.L["Higher zones"]),
+    table.concat(heads, " | "))
+  check("Navi: ohne Ziel keine Ziel-Karte", win.trip._shown ~= true)
+  local tile = tiles[1]
+  local lines = {}
+  local tip = GameTooltip
+  GameTooltip = setmetatable({ SetText = function(_, s) lines[#lines + 1] = s end,
+    AddLine = function(_, s) lines[#lines + 1] = s end }, { __index = function() return function() end end })
+  if tile then tile._OnEnter(tile) end
+  GameTooltip = tip
+  local all = table.concat(lines, " | ")
+  check("Navi: Tooltip zeigt Weg und Klickhinweis", all:find(ns.L["Way there:"], 1, true) ~= nil
+    and all:find(ns.L["Click to start the navigation."], 1, true) ~= nil, all)
+  if tile then tile._OnClick(tile) end
+  check("Navi: Klick startet die Reise und schließt", tile and Z.Active() == tile.data.m and win._shown ~= true,
+    tostring(Z.Active()))
+  ns.ToggleNavi()
+  check("Navi: Ziel-Karte mit Ziel und Glutmarke auf der Kachel", win.trip._shown == true
+    and win.trip.title._text == ns.F("Travelling to %s", tile.data.name) and tile.ember._shown == true,
+    tostring(win.trip.title._text))
+  win.trip.stop._OnClick(win.trip.stop)
+  check("Navi: Beenden stoppt die Reise", Z.Active() == nil and win.trip._shown ~= true)
+  local other = win.ci == 0 and 1 or 0
+  for _, tab in ipairs(win.tabs) do if tab.ci == other then tab._OnClick(tab) end end
+  check("Navi: Reiter wechselt den Kontinent", win.ci == other and #Z.List(other) > 0)
+  ns.ToggleRoutePicker()
+  check("Navi: Routenwahl schließt das Navi", win._shown ~= true)
+  if UltimaRoutePicker then UltimaRoutePicker:Hide() end
+  ns.ToggleNavi()
+  ns.ToggleDungeonPicker()
+  check("Navi: Dungeon-Auswahl schließt das Navi", win._shown ~= true and UltimaDungeonPicker._shown == true)
+  UltimaDungeonPicker:Hide()
+  SlashCmdList.ULTIMALEVELING("travel")
+  check("Navi: /ultima travel ohne Zone öffnet das Navi", win._shown == true)
+  win:Hide()
+  ns.cdb.travelTo, ns.Travel.PlayerMap = tripBefore, playerMap
 end
 
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))

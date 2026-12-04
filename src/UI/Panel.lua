@@ -23,6 +23,11 @@ local STEP_ICON = 20                 -- Symbol vor dem Schrittsatz
 local FIG_W = 64                     -- rechte Zahlen-Spalte (Entfernung, Zeit)
 local FIXED_H = 160 -- feste Höhe des Fensters (Kopf bis Statusleiste); die sichtbare Hülle wächst getrennt
 local MAX_ROWS = 8
+local ITEM_ICON = 16 -- Quest-Item-Symbol in der Zeile
+local HEARTHSTONE = 6948
+local HEARTH_HIT = 22 -- Klickfläche des Ruhestein-Knopfs über dem Symbol
+-- Symbol, über das der geschützte Ruhestein-Knopf gelegt wird (je Zeichnen neu ermittelt, erste Fundstelle gilt)
+local hearthRegion
 local STEP_TEXT_MAX = 80 -- Zeichen: längere Wegtexte bleiben Hinweis unter "Gehe zu <Zone>"
 -- Werkzeugleiste: Schale unten, Kacheln in Gruppen (Hausstil 1.2.0)
 local TRAY_H, TRAY_INSET, TRAY_PAD = 42, 6, 6
@@ -199,6 +204,7 @@ ns.PANEL_BUTTONS = {
     { key = "skip", group = "step", glyph = "right", name = "Skip step", desc = "Mark the current step as done and move on." },
     { key = "route", group = "route", glyph = "list", name = "Choose route", desc = "Pick another route, or let Ultima choose one for your level." },
     { key = "dungeon", group = "route", glyph = "dungeon", name = "Prepare a dungeon", desc = "Collect every quest for one dungeon, then back to your route." },
+    { key = "navi", group = "route", glyph = "goto", name = "Travel to a zone", desc = "Navigation to any zone, with flights, boats and zeppelins of your faction." },
     { key = "arrow", group = "tools", glyph = "compass", name = "Arrow on or off", desc = "Show or hide the navigation arrow." },
     { key = "options", group = "tools", glyph = "settings", name = "Options", desc = "All settings, sorted by topic." },
     { key = "help", group = "tools", glyph = "help", name = "Help", desc = "Opens the welcome guide with all buttons again." },
@@ -245,6 +251,34 @@ local function GetRow(i)
     row.count = Label(row, SZ.small, C.text3, "Bold")
     row.hint = Label(row, SZ.small, C.text2, "Medium")
     row.hint:SetWordWrap(true)
+    -- Kurzbeschreibung der Quest (Questziel-Text des Spiels)
+    row.goal = Label(row, SZ.small, C.text3, "Medium")
+    row.goal:SetWordWrap(true)
+    -- Quest-Item der Zeile: Symbol mit Tooltip; Umschalt-Klick verlinkt, Strg-Klick probiert an (Spiel-Standard)
+    row.item = CreateFrame("Button", nil, row)
+    row.item:SetSize(ITEM_ICON, ITEM_ICON)
+    row.item:RegisterForClicks("LeftButtonUp")
+    row.item.icon = row.item:CreateTexture(nil, "ARTWORK")
+    row.item.icon:SetAllPoints()
+    row.item:SetScript("OnEnter", function(self)
+        if not self.itemId then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetItemByID(self.itemId)
+        GameTooltip:Show()
+    end)
+    row.item:SetScript("OnLeave", GameTooltip_Hide)
+    row.item:SetScript("OnClick", function(self)
+        if not self.itemId then return end
+        -- nur ein echter Link geht an das Spiel (Umschalt: Chat, Strg: Anprobe); noch nicht geladen: anfordern
+        local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+        local link = info and select(2, info(self.itemId))
+        if type(link) == "string" and link:find("|H", 1, true) then
+            if HandleModifiedItemClick then HandleModifiedItemClick(link) end
+        elseif C_Item and C_Item.RequestLoadItemDataByID then
+            C_Item.RequestLoadItemDataByID(self.itemId)
+        end
+    end)
+    row.item:Hide()
     row:SetScript("OnClick", function(self)
         if self.si then R.Skip(self.si) ns.RequestUpdate() end
     end)
@@ -274,6 +308,12 @@ local function Foreign(a, route)
     return FOREIGN[a[1]] == true and a.q ~= nil and ns.questsReady ~= false
         and not S.OnQuest(a.q) and not S.TurnedIn(a.q)
         and not (route and R.AcceptsQuest(route, a.q, S.Player()))
+end
+
+-- Ruhestein klingt ab (eigene Abklingzeit, der Knopf benutzt genau ihn)
+local function HearthCooling()
+    local start, duration = S.Cooldown("item", HEARTHSTONE, true)
+    return start ~= nil and duration ~= nil and duration > 0 and start + duration > GetTime()
 end
 
 local function FillRow(row, index, ref, entry, y, waypoint, width)
@@ -358,6 +398,28 @@ local function FillRow(row, index, ref, entry, y, waypoint, width)
             row.text:SetText(text or "")
         end
     end
+    -- Quest-Item (Sammeln, Benutzen, Anlegen): Symbol vor dem Text
+    local itemId = a.i and (a[1] == "collect" or a[1] == "use" or a[1] == "equip") and a.i or nil
+    -- "Ruhestein benutzen": Ruhestein-Symbol, darüber liegt der Knopf, der ihn benutzt (PlaceHearth)
+    local hearth = a[1] == "hs" and not done and S.ItemCount(HEARTHSTONE) > 0
+    if hearth then itemId = HEARTHSTONE end
+    if itemId then
+        -- Symbol steht schon im Text ("Use the |T133056:0|t[Sacred Mallet]"): nicht doppelt zeigen; nur das erste
+        -- Symbol (das des Items), weitere Symbole im Text bleiben
+        row.text:SetText(((row.text:GetText() or ""):gsub("|T.-|t%s?", "", 1)))
+        row.item.itemId = itemId
+        row.item.icon:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(itemId))
+            or (GetItemIcon and GetItemIcon(itemId)) or "Interface/Icons/INV_Misc_QuestionMark")
+        row.item.icon:SetDesaturated((done or (hearth and HearthCooling())) and true or false)
+        row.item:ClearAllPoints()
+        row.item:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
+        row.item:Show()
+        if hearth then hearthRegion = hearthRegion or row.item end
+        x = x + ITEM_ICON + 4
+    else
+        row.item.itemId = nil
+        row.item:Hide()
+    end
     local textW = width - x - textRight
     row.text:ClearAllPoints()
     row.text:SetPoint("TOPLEFT", row, "TOPLEFT", x, 0)
@@ -395,6 +457,17 @@ local function FillRow(row, index, ref, entry, y, waypoint, width)
         below = below - row.hint:GetStringHeight() - 4
     else
         row.hint:Hide()
+    end
+    -- Kurzbeschreibung: einmal je Quest (Render setzt entry.goal), unter dem Hinweis
+    if entry.goal and not done then
+        row.goal:ClearAllPoints()
+        row.goal:SetPoint("TOPLEFT", row.text, "TOPLEFT", 0, below)
+        row.goal:SetWidth(textW)
+        row.goal:SetText(entry.goal)
+        row.goal:Show()
+        below = below - row.goal:GetStringHeight() - 4
+    else
+        row.goal:Hide()
     end
 
     local height = math.max(figure and 40 or 16, -below)
@@ -446,8 +519,20 @@ local function RenderTravel(plan, y, width)
     for i, leg in ipairs(plan) do
         local row = GetLeg(i)
         local legGlyph = leg.done and "check" or (leg.kind == "ride" and (leg.icon == "fly" and "fly" or leg.icon == "home" and "home" or "ship")) or "goto"
-        row.mark:SetTexture(ns.TEX .. "ulx-glyph-" .. legGlyph)
-        Paint(row.mark, leg.done and C.ok or (current and C.text or C.text3))
+        -- Ruhestein-Etappe: Ruhestein-Symbol, darüber der Knopf, der ihn benutzt (PlaceHearth)
+        if legGlyph == "home" and S.ItemCount(HEARTHSTONE) > 0 then
+            row.mark:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(HEARTHSTONE))
+                or (GetItemIcon and GetItemIcon(HEARTHSTONE)) or "Interface/Icons/INV_Misc_Rune_01")
+            row.mark:SetSize(ITEM_ICON, ITEM_ICON)
+            row.mark:SetVertexColor(1, 1, 1)
+            row.mark:SetDesaturated(HearthCooling() and true or false)
+            hearthRegion = hearthRegion or row.mark
+        else
+            row.mark:SetTexture(ns.TEX .. "ulx-glyph-" .. legGlyph)
+            row.mark:SetSize(12, 12)
+            row.mark:SetDesaturated(false)
+            Paint(row.mark, leg.done and C.ok or (current and C.text or C.text3))
+        end
         row.text:SetText(leg.text)
         ns.Fit(row.text, width - 18, 10)
         Paint(row.text, leg.done and C.text3 or C.text)
@@ -646,10 +731,64 @@ local function RenderHeader(view)
     ns.Fit(panel.xpLeft, CW - rightW, 9)
 end
 
+-- Mitte eines Bereichs in Koordinaten des Fensters (Abstand von dessen linker oberer Ecke), sonst nil
+local function HearthOffset(region)
+    if not (region and region:IsVisible()) then return nil end
+    local cx, cy = region:GetCenter()
+    local left, top = panel:GetLeft(), panel:GetTop()
+    if not (cx and cy and left and top) then return nil end
+    local f = region:GetEffectiveScale() / panel:GetEffectiveScale()
+    return math.floor(cx * f - left + 0.5), math.floor(cy * f - top + 0.5)
+end
+
+-- Geschützter Ruhestein-Knopf über dem Ruhestein-Symbol (Zeile "Ruhestein benutzen" oder Reiseetappe). Er hängt am
+-- Fenster, nicht an der Zeile: sonst würden die Zeilen selbst geschützt und ließen sich im Kampf nicht neu ordnen.
+-- Lage und Sichtbarkeit ändern sich nur außerhalb des Kampfes. Im Kampf versteckt der Sichtbarkeitstreiber des Spiels
+-- seine Hülle: kein Klickbereich über einer inzwischen anderen Zeile; nach dem Kampf wird er neu gesetzt.
+local function PlaceHearth()
+    local b = panel and panel.hearth
+    if not b or InCombatLockdown() then return end
+    local x, y = HearthOffset(hearthRegion)
+    if x then
+        if b.x ~= x or b.y ~= y or not b:IsShown() then
+            b:ClearAllPoints()
+            b:SetPoint("CENTER", panel, "TOPLEFT", x, y)
+            b.x, b.y = x, y
+            b:Show()
+        end
+    elseif b:IsShown() then
+        b:Hide()
+        b.x, b.y = nil, nil
+    end
+end
+
+local function BuildHearth()
+    local holder = CreateFrame("Frame", nil, panel)
+    holder:SetAllPoints(panel)
+    holder:SetFrameLevel(panel:GetFrameLevel() + 20) -- über den Zeilen
+    if RegisterStateDriver then RegisterStateDriver(holder, "visibility", "[combat] hide; show") end
+    local b = CreateFrame("Button", "UltimaHearthRowButton", holder, "SecureActionButtonTemplate")
+    b:SetSize(HEARTH_HIT, HEARTH_HIT)
+    b:RegisterForClicks("AnyUp", "AnyDown")
+    b:SetAttribute("type", "item")
+    b:SetAttribute("item", "item:" .. HEARTHSTONE)
+    b:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetItemByID(HEARTHSTONE)
+        GameTooltip:Show()
+    end)
+    b:SetScript("OnLeave", GameTooltip_Hide)
+    b:Hide()
+    b:RegisterEvent("PLAYER_REGEN_ENABLED")
+    b:SetScript("OnEvent", function() ns.Guard("Panel", PlaceHearth) end)
+    panel.hearth = b
+end
+
 local function Render(view)
     if not panel then return end
     view = view or ns.view or {}
     ruleCount = 0
+    hearthRegion = nil
     RenderHeader(view)
     local route = view.route
     local width = CW
@@ -687,6 +826,13 @@ local function Render(view)
         local player = S.Player()
         local waypoint = R.Waypoint(view)
         local plan = ns.Travel.Plan(waypoint)
+        -- Reise zu einer Zone: Zeile mit dem Ziel vor den Etappen (beenden über die Routenwahl oder /ultima reise aus)
+        local trip = ns.Zones.Active()
+        if trip then
+            local tripLegs = { { kind = "info", text = ns.F("Travelling to %s", ns.Zones.Name(trip)) } }
+            for _, leg in ipairs(plan or {}) do tripLegs[#tripLegs + 1] = leg end
+            plan = tripLegs
+        end
         panel.travelPlan = plan
         y = RenderTravel(plan, y, width)
 
@@ -697,6 +843,7 @@ local function Render(view)
         panel.heroLabel:SetPoint("TOPLEFT", 0, 0)
         local inner = -22
         local firstOpen = false
+        local goalShown = {}
         for _, ref in ipairs(R.Shown(view)) do
             -- Wegpunkt und Ansprechpartner gehören zusammen: "Gehe zu <NPC>" statt "Gehe zu <Zone>" plus
             -- einer eigenen Zeile "Ansprechen". Das spart eine Zeile und sagt, wen du suchst.
@@ -781,6 +928,14 @@ local function Render(view)
                 local floor = ref.route.s[ref.si].fl
                 if floor and entry.a[1] == "goto" and text then
                     entry.text = (entry.text or text) .. "  " .. Colored(HEX_WARN, floor == "up" and ns.L["Upstairs"] or ns.L["Downstairs"])
+                end
+                -- Kurzbeschreibung unter der ersten Zeile einer angenommenen Quest (einmal je Quest und Fenster)
+                local q = entry.a.q
+                if text and q and ns.db.questInfo and not goalShown[q]
+                    and (entry.a[1] == "complete" or entry.a[1] == "turnin" or entry.a[1] == "collect")
+                    and S.OnQuest(q) and not P.Done(entry.a, { routeId = ref.route.id, si = ref.si, ai = entry.i }) then
+                    entry.goal = T.QuestGoal(q)
+                    if entry.goal then goalShown[q] = true end
                 end
                 if text and count < MAX_ROWS then
                     count = count + 1
@@ -878,6 +1033,7 @@ local function Render(view)
     panel.body:SetHeight(panel.bodyH)
     RenderRail(panel.railTotal, panel.railAt)
     PlaceMark()
+    PlaceHearth()
 end
 
 -- Verstecktes Fenster: nicht zeichnen (sonst jede Sekunde Hunderte Frame-Aufrufe, Audit 2026-11-23), aber die
@@ -965,8 +1121,9 @@ end
 
 local function TogglePicker(anchor)
     if picker and picker:IsShown() then picker:Hide() return end
-    -- Routenwahl und Dungeon-Auswahl schließen einander: immer nur eine der beiden ist offen
+    -- Routenwahl, Dungeon-Auswahl und Navi schließen einander: immer nur eines ist offen
     if ns.HideDungeonPicker then ns.HideDungeonPicker() end
+    if ns.HideNavi then ns.HideNavi() end
     local player = S.Player()
     local entries = {}
     local route = ns.cdb.route and R.Get(ns.cdb.route)
@@ -975,6 +1132,11 @@ local function TogglePicker(anchor)
         entries[#entries + 1] = { text = ns.F("Back to %s", R.DisplayName(back)), fn = function() R.EndBonus() end }
     end
     entries[#entries + 1] = { text = ns.L["Prepare a dungeon"], fn = function() ns.ToggleDungeonPicker() end }
+    local trip = ns.Zones.Active()
+    if trip then
+        entries[#entries + 1] = { text = ns.F("Stop travel to %s", ns.Zones.Name(trip)), fn = function() ns.Zones.Stop() end }
+    end
+    entries[#entries + 1] = { text = ns.L["Travel to a zone"], fn = function() ns.ToggleNavi() end }
     entries[#entries + 1] = { text = ns.L["Automatic for your level"], fn = function() R.AutoSelect(true) end }
     entries[#entries + 1] = { text = (ns.db.routeKind == "dungeonroute" and ns.L["Dungeon routes: on"] or ns.L["Dungeon routes: off"]),
         gap = true,
@@ -1130,6 +1292,7 @@ local function Build()
     panel.alert = Label(panel, SZ.small, C.text2, "Medium")
     panel.alert:Hide()
     BuildTiles()
+    BuildHearth()
     panel.nextLabel = Label(panel, SZ.small, C.text3, "Medium")
     panel.nextLabel:SetText(ns.L["NEXT"])
     panel.nextText = Label(panel, SZ.body, C.text2, "Medium")
@@ -1152,6 +1315,7 @@ local function Build()
         end,
         route = function(self) TogglePicker(self) end,
         dungeon = function() ns.ToggleDungeonPicker() end,
+        navi = function() ns.ToggleNavi() end,
         arrow = function(self)
             ns.ToggleArrow()
             self:SetActive(ns.db.arrow.shown)

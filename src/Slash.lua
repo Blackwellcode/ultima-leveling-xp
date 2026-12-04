@@ -7,7 +7,7 @@ local ALIAS = {
     arrow = "pfeil", routes = "routen", border = "rahmen", hints = "tipps",
     language = "sprache", lang = "sprache", options = "optionen", config = "optionen", settings = "optionen",
     automation = "quests", talents = "talente", welcome = "willkommen", setup = "willkommen", dungeons = "dungeon", instanz = "dungeon", instance = "dungeon",
-    trail = "spuren", trails = "spuren",
+    trail = "spuren", trails = "spuren", travel = "reise", zone = "reise",
 }
 -- Kurzformen für /ultima sprache
 local LANG_SHORT = {
@@ -55,6 +55,27 @@ local function Handle(msg)
     cmd = ALIAS[cmd] or cmd
     if cmd == "" then
         ns.TogglePanel()
+    elseif cmd == "reise" then
+        -- /ultima reise <Zone>: Reise dorthin; ohne Zone öffnet das Navi, "aus" beendet
+        if arg == "aus" or arg == "off" or arg == "stop" then
+            ns.Zones.Stop()
+            print(ns.PREFIX .. L["Zone travel stopped."])
+        elseif arg == "" then
+            ns.ToggleNavi()
+        else
+            local m, hits = ns.Zones.Find(arg)
+            if m then
+                ns.Zones.Start(m)
+                print(ns.PREFIX .. ns.F("Travelling to %s", ns.Zones.Name(m)))
+            elseif #hits > 1 then
+                local names = {}
+                for i = 1, math.min(#hits, 8) do names[i] = hits[i].name end
+                print(ns.PREFIX .. ns.F("Several zones match: %s", table.concat(names, ", ")))
+            else
+                print(ns.WARN .. ns.F("Unknown zone: %s", arg))
+            end
+        end
+        ns.RequestUpdate()
     elseif cmd == "willkommen" then
         ns.ShowWelcome()
     elseif cmd == "dungeon" then

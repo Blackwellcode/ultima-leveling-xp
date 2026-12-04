@@ -214,6 +214,55 @@ function P.ReputationMet(a, standing, earnedValue, bottomValue, topValue)
     return standing >= need
 end
 
+-- Namen aller Bindeorte der Routen (Client-Sprache): Gebiete und Gasthäuser der Binde- und Ruhestein-Schritte
+local bindNames, bindRoutes
+local function KnownBindNames()
+    -- Routenliste ausgetauscht oder nachgeladen: neu aufbauen
+    if bindRoutes ~= ns.routes or (ns.routes and bindNames and bindNames.n ~= #ns.routes) then bindNames = nil end
+    if bindNames then return bindNames end
+    local names, any = {}, false
+    for _, r in ipairs(ns.routes or {}) do
+        for _, s in ipairs(r.s) do
+            for _, a in ipairs(s.a) do
+                if a[1] == "home" or a[1] == "hs" then
+                    for _, id in ipairs({ a.area or false, a.parea or false }) do
+                        local n = id and S.AreaName(id)
+                        if n then names[n], any = true, true end
+                    end
+                    for _, id in ipairs(a.alt or {}) do
+                        local n = S.AreaName(id)
+                        if n then names[n], any = true, true end
+                    end
+                end
+            end
+        end
+    end
+    if any then -- erst merken, wenn der Client Gebietsnamen liefert
+        bindNames, bindRoutes = names, ns.routes
+        names.n = #(ns.routes or {})
+    end
+    return names
+end
+
+-- Ruhestein nachweislich woanders gebunden? Nur, wenn der Bindeort bekannt ist, keiner der Namen dieses Ortes
+-- (Gebiet, Gasthäuser) ist und ein anderer bekannter Bindeort der Routen ist.
+local function BoundElsewhere(a)
+    local bound = S.BindLocation()
+    if not bound then return false end
+    local known = false
+    for _, id in ipairs({ a.area or false, a.parea or false }) do
+        local n = id and S.AreaName(id)
+        if n then
+            known = true
+            if n == bound then return false end
+        end
+    end
+    for _, id in ipairs(a.alt or {}) do
+        if S.AreaName(id) == bound then return false end
+    end
+    return known and KnownBindNames()[bound] == true
+end
+
 -- Erledigt-Pruefung je Handlung. ctx = { routeId, si, ai } für Ereignis-Marken.
 function P.Done(a, ctx)
     local tag = a[1]
@@ -279,6 +328,10 @@ function P.Done(a, ctx)
     end
     if tag == "home" then
         if a.area and S.BoundTo(a.area) then return true end
+        -- Gebiet aus dem Ortsnamen (Konverter, QuestieDB-Gebietsliste): sprachunabhängig wie area
+        if a.parea and S.BoundTo(a.parea) then return true end
+        -- im Gasthaus desselben Ortes gebunden (Deepwater Tavern für Menethil Harbor)
+        for _, id in ipairs(a.alt or {}) do if S.BoundTo(id) then return true end end
         if a.place and S.BoundToName(a.place) then return true end
         return ctx and Mark(ctx.routeId, ctx.si, ctx.ai) or false
     end
@@ -288,6 +341,10 @@ function P.Done(a, ctx)
         return ctx and Mark(ctx.routeId, ctx.si, ctx.ai) or false
     end
     if tag == "hs" then
+        -- "Hearth to Nijel's Point", der Ruhestein ist aber eindeutig an einem anderen bekannten Bindeort gebunden:
+        -- dort führt er nicht hin, nichts zu tun; der Reiseplaner führt zum nächsten Ziel (Bericht 2026-12-01).
+        -- Unbekannte Namen (Gasthaus ohne Beleg, Standard-Bindung neuer Figuren) ändern nichts.
+        if a.area and BoundElsewhere(a) then return true end
         return ctx and Mark(ctx.routeId, ctx.si, ctx.ai) or false
     end
     if tag == "goto" then

@@ -93,10 +93,126 @@ local function Speed()
     return math.min(MAX_SPEED, math.max(WALK_SPEED, speed))
 end
 
-local function WalkTime(ci, ax, ay, bx, by)
-    return (S.WorldDistance(ci, ax, ay, bx, by) or 1e9) * WALK_DETOUR / Speed()
+-------------------------------------------------------------------------------
+-- Fußwege zwischen Zonen: über begehbare Zonenübergänge (data/Walk.lua, aus den Routen), nicht über die Luftlinie.
+-- Klippen und Gebirge trennen Zonen, die Luftlinie nah beieinander liegen (Theramore - Schimmernde Ebenen: Luftlinie
+-- kürzer als von Thalanaar, zu Fuß über das Brachland viel weiter, Bericht 2026-12-02). Innerhalb einer Zone
+-- bleibt die Luftlinie. Netz je Kontinent: Endpunkte der Übergänge (gleiche Zone, nah beieinander: ein Punkt),
+-- kürzeste Wege zwischen allen Endpunkten einmal vorberechnet (Floyd-Warshall).
+-------------------------------------------------------------------------------
+local MAX_CROSS = 1000   -- Yards: weiter auseinander liegende Paare sind kein Fußweg (Schiff, Tod, Sprung)
+local MERGE = 120        -- Yards: Endpunkte derselben Zone so nah beieinander sind ein Punkt
+local FAR = 1e9
+local NOT_ZONE = { [947] = true, [1414] = true, [1415] = true } -- Welt und Kontinente sind keine Zonen
+local walkNets = {}      -- [ci] = { nodes = { { x, y, m } }, byMap = { [m] = { Index } }, d = { [i] = { [j] = yd } } }
+
+-- Netz eines Kontinents (erst bei Bedarf: nur dein Kontinent wird gerechnet)
+local function BuildWalkNet(want)
+    local net = { nodes = {}, byMap = {}, d = {} }
+    local function NodeOf(m, x, y, ci)
+        for _, i in ipairs(net.byMap[m] or {}) do
+            local n = net.nodes[i]
+            if (S.WorldDistance(ci, n.x, n.y, x, y) or FAR) <= MERGE then return i end
+        end
+        net.nodes[#net.nodes + 1] = { x = x, y = y, m = m }
+        net.byMap[m] = net.byMap[m] or {}
+        table.insert(net.byMap[m], #net.nodes)
+        return #net.nodes
+    end
+    local cross = {}
+    for _, c in ipairs(UltimaWalkData or {}) do
+        -- c[7]: Kontinent, Punkte in Weltkoordinaten; sonst Zonen-Prozent. Keine Welt- oder Kontinentkarten (der
+        -- Konverter lässt sie aus; hier noch einmal, falls Daten älter sind)
+        local w, ci7 = c[7] ~= nil, c[7]
+        local ax, ay, aci, bx, by, bci
+        if not (NOT_ZONE[c[1]] or NOT_ZONE[c[4]]) then
+            ax, ay, aci = S.WorldPoint({ m = c[1], x = c[2], y = c[3], w = w or nil, ci = ci7 })
+            bx, by, bci = S.WorldPoint({ m = c[4], x = c[5], y = c[6], w = w or nil, ci = ci7 })
+        end
+        local d = ax and bx and aci == want and bci == want and S.WorldDistance(want, ax, ay, bx, by)
+        if d and d <= MAX_CROSS then
+            local i, j = NodeOf(c[1], ax, ay, want), NodeOf(c[4], bx, by, want)
+            cross[#cross + 1] = { i = i, j = j, d = d }
+        end
+    end
+    local ci = want
+    do
+        local n, d = #net.nodes, net.d
+        for i = 1, n do
+            d[i] = {}
+            for j = 1, n do
+                local a, b = net.nodes[i], net.nodes[j]
+                -- innerhalb einer Zone Luftlinie; zwischen Zonen nur über einen Übergang (unten)
+                if i == j then
+                    d[i][j] = 0
+                elseif a.m == b.m then
+                    d[i][j] = S.WorldDistance(ci, a.x, a.y, b.x, b.y) or FAR
+                else
+                    d[i][j] = FAR
+                end
+            end
+        end
+        for _, c in ipairs(cross) do
+            if c.d < d[c.i][c.j] then d[c.i][c.j], d[c.j][c.i] = c.d, c.d end
+        end
+        for k = 1, n do
+            local dk = d[k]
+            for i = 1, n do
+                local di = d[i]
+                local dik = di[k]
+                if dik < FAR then
+                    for j = 1, n do
+                        local via = dik + dk[j]
+                        if via < di[j] then di[j] = via end
+                    end
+                end
+            end
+        end
+    end
+    walkNets[want] = net
+    return net
+end
+
+-- Weglänge in Yards von a nach b auf Kontinent ci; am, bm: Karten der beiden Punkte (nil: unbekannt -> Luftlinie).
+-- Ohne Verbindung der beiden Zonen im Netz bleibt die Luftlinie (fehlende Daten machen nichts schlechter als bisher).
+local function WalkDistance(ci, ax, ay, bx, by, am, bm)
+    local straight = S.WorldDistance(ci, ax, ay, bx, by) or FAR
+    if not (am and bm) or am == bm or straight >= FAR then return straight end
+    local net = walkNets[ci] or BuildWalkNet(ci)
+    local from, to = net and net.byMap[am], net and net.byMap[bm]
+    if not (from and to) then return straight end
+    local best
+    for _, i in ipairs(from) do
+        local ni = net.nodes[i]
+        local toI = S.WorldDistance(ci, ax, ay, ni.x, ni.y) or FAR
+        local di = net.d[i]
+        for _, j in ipairs(to) do
+            if di[j] < FAR then
+                local nj = net.nodes[j]
+                local total = toI + di[j] + (S.WorldDistance(ci, nj.x, nj.y, bx, by) or FAR)
+                if not best or total < best then best = total end
+            end
+        end
+    end
+    if not best then return straight end
+    return math.max(straight, best)
+end
+T.WalkDistance = WalkDistance
+-- Netz neu aufbauen (Tests, geänderte Daten)
+function T.ResetWalk() walkNets = {} end
+
+local function WalkTime(ci, ax, ay, bx, by, am, bm)
+    return WalkDistance(ci, ax, ay, bx, by, am, bm) * WALK_DETOUR / Speed()
 end
 T.WalkTime = WalkTime -- auch für den Runner (Umweg zu einem Flugpunkt)
+
+-- Karte, auf der du stehst (für die Zonenübergänge); nil, wenn unbekannt
+local function PlayerMap()
+    local m = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if ns.IsSecret(m) then return nil end
+    return m
+end
+T.PlayerMap = PlayerMap
 
 function T.Flights()
     local letter = UnitFactionGroup("player") == "Alliance" and "A" or "H"
@@ -143,23 +259,23 @@ local HEARTH_MIN_SAVING = 300 -- Ruhestein nur, wenn er gegenüber dem besten Pl
 local SAME_CI_FERRY_SAVING = 300 -- Fähre auf demselben Kontinent nur mit so viel Ersparnis (Fahrzeit nur geschätzt)
 
 -- Knoten des Graphen für diese Suche
-local function Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
+local function Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks, pm, tm)
     local nodes = {}
-    local start = { kind = "start", x = px, y = py, ci = pci }
-    local goal = { kind = "goal", x = tx, y = ty, ci = tci }
+    local start = { kind = "start", x = px, y = py, ci = pci, m = pm }
+    local goal = { kind = "goal", x = tx, y = ty, ci = tci, m = tm }
     nodes[#nodes + 1] = start
     nodes[#nodes + 1] = goal
     local flights = T.Flights()
     local fpNode = {}
     for id, node in pairs(flights) do
         if ns.KnowsNode(id, node) and ns.db.travel.flights then
-            local n = { kind = "fp", id = id, x = node.x, y = node.y, ci = node.ci }
+            local n = { kind = "fp", id = id, x = node.x, y = node.y, ci = node.ci, m = node.m }
             nodes[#nodes + 1] = n
             fpNode[id] = n
         end
     end
     for _, d in ipairs(useDocks and Prepare() or {}) do
-        local dep = { kind = "dock", dock = d, x = d.x, y = d.y, ci = d.ci }
+        local dep = { kind = "dock", dock = d, x = d.x, y = d.y, ci = d.ci, m = d.t.m }
         local ax, ay, aci
         if d.arrival then
             ax, ay, aci = d.arrival.x, d.arrival.y, d.arrival.ci
@@ -167,7 +283,7 @@ local function Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
             ax, ay, aci = S.WorldPoint({ m = d.t.dest, x = 50, y = 50 })
         end
         if ax and aci then
-            dep.arr = { kind = "arrival", dock = d, x = ax, y = ay, ci = aci }
+            dep.arr = { kind = "arrival", dock = d, x = ax, y = ay, ci = aci, m = d.arrival and d.arrival.t.m or d.t.dest }
             nodes[#nodes + 1] = dep
             nodes[#nodes + 1] = dep.arr
         end
@@ -180,7 +296,7 @@ local function Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
         hearthNode = fpNode[hearth]
         if not hearthNode then
             local node = flights[hearth]
-            hearthNode = { kind = "land", id = hearth, x = node.x, y = node.y, ci = node.ci }
+            hearthNode = { kind = "land", id = hearth, x = node.x, y = node.y, ci = node.ci, m = node.m }
             nodes[#nodes + 1] = hearthNode
         end
     end
@@ -207,7 +323,7 @@ local function Search(nodes, start, goal, hearthNode, fromArrival)
         -- zu Fuß zu jedem Knoten desselben Kontinents (Ankunftsknoten erreicht man nur mit der Fähre)
         for _, n in ipairs(nodes) do
             if n ~= best and n.kind ~= "arrival" and n.kind ~= "start" and n.ci == best.ci then
-                Relax(n, WalkTime(best.ci, best.x, best.y, n.x, n.y), "walk")
+                Relax(n, WalkTime(best.ci, best.x, best.y, n.x, n.y, best.m, n.m), "walk")
             end
         end
         if best.kind == "fp" then
@@ -293,7 +409,8 @@ end
 -- Einen Plan suchen. Auf demselben Kontinent nil, wenn laufen genügt.
 local function PlanGraph(a, px, py, pci, tx, ty, tci)
     local sameCi = pci == tci
-    local walk = sameCi and WalkTime(pci, px, py, tx, ty) or nil
+    local pm, tm = PlayerMap(), a.m
+    local walk = sameCi and WalkTime(pci, px, py, tx, ty, pm, tm) or nil
     if sameCi and walk < ns.db.travel.minSaving then return nil end
     -- Hafen schon erreicht und auf dem Schiff (noch derselbe Kontinent bis zum Ladebildschirm): dieser Hafen
     -- bleibt erledigt, die Suche beginnt an seiner Ankunft
@@ -310,7 +427,7 @@ local function PlanGraph(a, px, py, pci, tx, ty, tci)
     if reached then reached.goal = goalKey end
 
     local function Run(useHearth, useDocks)
-        local nodes, start, goal, _, hearthNode = Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks)
+        local nodes, start, goal, _, hearthNode = Nodes(px, py, pci, tx, ty, tci, useHearth, useDocks, pm, tm)
         local fromArrival, dockNode
         if reached then
             for _, n in ipairs(nodes) do
@@ -386,7 +503,9 @@ function T.Plan(a)
         -- Der Schlüssel enthält alles, wovon der Plan abhängt: Ziel, grobe Spielerposition (25 Yards),
         -- Stand der bekannten Flugpunkte, ob der Ruhestein bereit ist und wohin er führt.
         local now = S.Now() or 0
-        local key = ("%.0f:%.0f:%.0f:%.0f:%d:%s:%s:%s:%s:%s:%s:%d"):format(tx, ty, px / 25, py / 25, T.knowledge,
+        -- dazu Spieler- und Zielkarte: der Fußweg läuft über Zonenübergänge (WalkTime)
+        local key = ("%s:%s:%.0f:%.0f:%.0f:%.0f:%d:%s:%s:%s:%s:%s:%s:%d"):format(tostring(PlayerMap()), tostring(a.m),
+            tx, ty, px / 25, py / 25, T.knowledge,
             tostring(ns.cdb.taxi), tostring(ns.cdb.taxiIds), tostring(ns.db.travel.flights),
             tostring(ns.db.travel.minSaving), tostring(HearthReady()),
             tostring(GetBindLocation and GetBindLocation()), math.floor(Speed()))
@@ -400,6 +519,21 @@ function T.Plan(a)
     end
     -- anderer Kontinent: Fähre (mit Flügen und Ruhestein davor und danach) über denselben Graphen
     return PlanGraph(a, px, py, pci, tx, ty, tci)
+end
+
+-- Plan zu einem Ziel nur ansehen (Navi-Vorschau): Flugziel, Fähre und erreichter Hafen des laufenden Plans
+-- bleiben unverändert, damit ein Blick auf ein anderes Ziel keinen Auto-Flug dorthin auslöst. Auch der gemerkte
+-- Plan des laufenden Ziels bleibt, sonst rechnete jeder Blick den echten Plan neu. Wirft die Planung einen Fehler,
+-- wird trotzdem erst alles zurückgesetzt und der Fehler dann weitergereicht (ns.Guard meldet ihn).
+function T.Preview(a)
+    local fly, flyId, ferry, reached = T.flyTarget, T.flyTargetId, T.ferry, T.dockReached
+    local saved = { key = cache.key, t = cache.t, plan = cache.plan, fly = cache.fly, flyId = cache.flyId, ferry = cache.ferry }
+    local ok, plan = pcall(T.Plan, a)
+    T.flyTarget, T.flyTargetId, T.ferry, T.dockReached = fly, flyId, ferry, reached
+    for k in pairs(cache) do cache[k] = nil end
+    for k, v in pairs(saved) do cache[k] = v end
+    if not ok then error(plan, 0) end
+    return plan
 end
 
 -- Ziel für den Pfeil: Hafen, solange er nicht erreicht ist; sonst nichts (auf dem Schiff warten).

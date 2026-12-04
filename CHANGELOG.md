@@ -1,5 +1,28 @@
 # Changelog
 
+## 2.8.0 (2026-12-04)
+
+- New navigation window: the new toolbar button, "Travel to a zone" in the route list or `/ultima travel` opens a
+  window with one tile per zone, with tabs for Eastern Kingdoms and Kalimdor. Each tile shows the zone's level
+  range and your faction's flight point there; zones are grouped into "For your level", higher, lower, and cities.
+  Hover a tile to see the whole way there (flights, boats, zeppelins, Hearthstone); click it to start the
+  navigation. A card on top shows the current destination with its legs and an "End navigation" button.
+- Travel to any zone: `/ultima travel <zone>` guides you to the zone with arrow and window, using flights, boats and
+  zeppelins of your faction, and ends by itself when you arrive. `/ultima travel off` stops it.
+- Quests can be accepted in any order: quest givers of upcoming steps standing near you are accepted
+  automatically too, not only the one of the current step.
+- Dungeon tooltip is easier to read: yellow with a check mark = done, green ">" = in your quest log,
+  red "!" = level too low, white "-" = still open.
+- Hearthstone steps name the place ("Bind your Hearthstone in X"), and the use step names where your Hearthstone is
+  actually bound. A "Hearth to X" step is skipped only when your Hearthstone is clearly bound somewhere else.
+- When the route says to use your Hearthstone, the arrow turns into a Hearthstone button with its cooldown, and the
+  Hearthstone icon in the window becomes clickable.
+- Quest items in collect, use and equip lines show as an icon with the item tooltip; Shift- or Ctrl-click links it.
+- Short quest description: accepted quests show the quest goal from your quest log under the first open line
+  (option "Show what to do for each quest", on by default).
+- Travel planner: walking between zones now follows real zone borders instead of a straight line, so it no longer
+  sends you across a zone you cannot walk through.
+
 ## 2.7.0 (2026-11-30)
 
 - Hints, side steps and optional steps meant for one class or race now show only for that class or race. Before,

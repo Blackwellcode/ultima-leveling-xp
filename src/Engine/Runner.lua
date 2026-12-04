@@ -449,7 +449,10 @@ function R.Evaluate(routeId)
         -- Laufzeit wie im Reiseplaner (deine Geschwindigkeit, beritten schneller)
         local walk = ns.Travel and ns.Travel.WalkTime
         if not walk then return false end
-        return walk(pci, px, py, fx, fy) + walk(pci, fx, fy, gx, gy) - walk(pci, px, py, gx, gy) > FP_DETOUR
+        -- mit Karten: Fußwege zwischen Zonen über die Zonenübergänge (Travel.WalkDistance)
+        local pm = ns.Travel.PlayerMap and ns.Travel.PlayerMap()
+        return walk(pci, px, py, fx, fy, pm, fm.m) + walk(pci, fx, fy, gx, gy, fm.m, goal.m)
+            - walk(pci, px, py, gx, gy, pm, goal.m) > FP_DETOUR
     end
 
     -- Zurückgestellte Abgaben: erledigt -> vergessen; jetzt abgebbar -> anzeigen; sonst weiter warten.
@@ -1079,6 +1082,51 @@ function R.Shown(view, full)
     return list
 end
 
+-- Annahmen kommender Schritte, deren Questgeber in deiner Nähe steht (Bericht 2026-12-04): stehen mehrere NPCs
+-- am selben Ort, sprichst du sie in beliebiger Reihenfolge an. Geprüft werden die nächsten AHEAD_STEPS geltenden
+-- Schritte der Route hinter dem Haupt-Schritt; Ort eines Schritts ist sein erster Wegpunkt, ohne Wegpunkt der
+-- des Schritts davor. Von Hand übersprungene Schritte und schon erledigte Annahmen bleiben draußen.
+-- Ergebnis: Liste der accept-Handlungen (a, mit a.q und ggf. a.na).
+local AHEAD_STEPS, AHEAD_RADIUS = 15, 100 -- Schritte, Yards
+function R.NearbyAccepts(view, player)
+    local list = {}
+    local route = view and view.route
+    if not (route and view.main) then return list end
+    player = player or S.Player()
+    local manual = (ns.cdb and ns.cdb.manual and ns.cdb.manual[route.id]) or {}
+    local function Near(g)
+        local d = g and S.Distance(g)
+        return d ~= nil and d <= math.max(g.r or 0, AHEAD_RADIUS)
+    end
+    -- Ort des angezeigten Schritts; ohne eigenes goto der letzte Ort davor (wie bei den Folgeschritten)
+    local here
+    for si = view.main, 1, -1 do
+        here = FirstGoto(route.s[si], player)
+        if here then break end
+    end
+    local near = Near(here)
+    local counted = 0
+    for si = view.main + 1, #route.s do
+        local s = route.s[si]
+        if P.Applies(s, player) then
+            counted = counted + 1
+            if counted > AHEAD_STEPS then break end
+            local g = FirstGoto(s, player)
+            if g then near = Near(g) end
+            if near and not manual[si] then
+                for _, entry in ipairs(P.Actions(s, player)) do
+                    local a = entry.a
+                    if a[1] == "accept" and a.q
+                        and not P.Done(a, { routeId = route.id, si = si, ai = entry.i }) then
+                        list[#list + 1] = a
+                    end
+                end
+            end
+        end
+    end
+    return list
+end
+
 -- Erste offene Handlung einer Art in den angezeigten Schritten als Ereignis-Marke setzen.
 function R.MarkFirst(view, tag)
     local player = S.Player()
@@ -1245,6 +1293,9 @@ function R.ResetPassed(routeId)
 end
 
 function R.Waypoint(view)
+    -- laufende Reise zu einer Zone (Zones.lua) geht vor dem Routen-Wegpunkt
+    local zoneGoal = ns.Zones and ns.Zones.Goal()
+    if zoneGoal then return zoneGoal end
     local player = S.Player()
     for _, ref in ipairs(R.Shown(view, false)) do
         local actions = P.Actions(ref.route.s[ref.si], player)
@@ -1296,6 +1347,21 @@ function R.Waypoint(view)
         end
     end
     return nil
+end
+
+-- Offene Ruhestein-Handlung ("Ruhestein benutzen") in den angezeigten Schritten? Pfeil und Panel zeigen dann den
+-- Ruhestein als Knopf.
+function R.OpenHearth(view)
+    if not (view and view.route) then return false end
+    local player = S.Player()
+    for _, ref in ipairs(R.Shown(view, false)) do
+        for _, entry in ipairs(P.Actions(ref.route.s[ref.si], player)) do
+            if entry.a[1] == "hs" and not P.Done(entry.a, { routeId = ref.route.id, si = ref.si, ai = entry.i }) then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 -- Steht der Spieler am Ziel des Haupt-Schritts (alle Wegpunkte erreicht, Handlungen noch offen)?

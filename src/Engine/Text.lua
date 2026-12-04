@@ -41,6 +41,38 @@ function T.QuestName(a)
     return title or ns.F("Quest %s", tostring(a.q))
 end
 
+-- Kurzbeschreibung je Quest: Questziel-Text des Spiels, eine Zeile Leerraum zusammengezogen, höchstens GOAL_MAX
+-- Zeichen (an einer Wortgrenze, sonst nach Zeichen, UTF-8-sicher). Je Quest einmal gelesen und gemerkt.
+local GOAL_MAX = 160
+local GOAL_RETRY = 10 -- Sekunden: kein Text (noch nicht geladen) -> erst dann neu lesen
+local goals, misses, selected = {}, {}, {}
+function T.ResetGoals() goals, misses, selected = {}, {}, {} end
+function T.QuestGoal(q)
+    if not q then return nil end
+    if goals[q] then return goals[q] end
+    local now = S.Now() or 0
+    if misses[q] and now - misses[q] < GOAL_RETRY then return nil end
+    -- die Auswahl im Questlog (ältere Abfrage) höchstens einmal je Quest umstellen
+    local raw = S.QuestGoalText(q, selected[q])
+    selected[q] = true
+    if not raw then
+        misses[q] = now
+        return nil
+    end
+    local text = raw:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    local chars = {}
+    for ch in text:gmatch("[%z\1-\127\194-\244][\128-\191]*") do chars[#chars + 1] = ch end
+    if #chars > GOAL_MAX then
+        local cut = GOAL_MAX
+        for i = GOAL_MAX, math.floor(GOAL_MAX * 0.6), -1 do
+            if chars[i] == " " then cut = i - 1 break end
+        end
+        text = table.concat(chars, "", 1, cut):gsub("[%s,;:%.]+$", "") .. "…"
+    end
+    goals[q] = text
+    return text
+end
+
 local function Quest(a)
     return "|cff" .. MARK_COLOR.quest .. T.QuestName(a) .. "|r"
 end
@@ -90,8 +122,17 @@ function T.Action(a)
     if tag == "train" or tag == "trainskip" then
         return ns.F("Train: %s", S.SpellName(a.sp) or ns.F("Spell %s", tostring(a.sp))), nil, nil, hint
     end
-    if tag == "hs" then return L["Use your Hearthstone"], nil, nil, hint end
-    if tag == "home" then return L["Bind your Hearthstone here"], nil, nil, hint end
+    if tag == "hs" then
+        local bound = S.BindLocation()
+        if bound then return ns.F("Use your Hearthstone (to %s)", bound), nil, nil, hint end
+        return L["Use your Hearthstone"], nil, nil, hint
+    end
+    if tag == "home" then
+        -- Ort in Client-Sprache aus der Gebiets-ID, sonst der Name aus den Daten (englisch)
+        local place = (a.area and S.AreaName(a.area)) or (a.parea and S.AreaName(a.parea)) or a.place
+        if place then return ns.F("Bind your Hearthstone in %s", place), nil, nil, hint end
+        return L["Bind your Hearthstone here"], nil, nil, hint
+    end
     if tag == "fly" then return ns.F("Fly to %s", a.to or "?"), nil, nil, hint end
     if tag == "fp" then return ns.F("Get the flight path: %s", a.to or "?"), nil, nil, hint end
     if tag == "zone" then return ns.F("Travel to %s", Destination(a)), nil, nil, hint end

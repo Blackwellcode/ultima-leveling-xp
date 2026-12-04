@@ -8,7 +8,7 @@ exclude_files = { "src/Locale/*.lua" }
 -- eigene globale Namen: gespeicherte Daten, Übergabe aus den Daten-Addons, Slash-Befehl
 globals = { "UltimaAccountDB", "UltimaCharDB", "UltimaRouteText", "UltimaRouteData", "UltimaChainData", "SlashCmdList",
     "SLASH_ULTIMALEVELING1", "SLASH_ULTIMALEVELING2" }
-read_globals = { "UltimaFlightData", "UltimaTravelData",
+read_globals = { "UltimaFlightData", "UltimaTravelData", "UltimaWalkData",
     "AcceptQuest", "BreakUpLargeNumbers", "BuyTrainerService", "C_AddOns", "C_ClassTalents", "C_Container",
     "C_DeathInfo", "C_GameRules", "C_GossipInfo", "C_Item", "C_Map", "C_NamePlate", "C_QuestLog", "C_Secrets",
     "C_Reputation", "C_SkillInfo", "C_Spell", "C_TaxiMap", "C_Timer", "C_TooltipInfo", "C_Traits", "C_UnitAuras",
@@ -19,7 +19,7 @@ read_globals = { "UltimaFlightData", "UltimaTravelData",
     "GetMaxPlayerLevel", "GetMoney", "GetSpellCooldown", "PlayerHasToy", "C_ToyBox", "GetInventoryItemID",
     "INVSLOT_LAST_EQUIPPED", "GetNumActiveQuests", "GetNumAvailableQuests", "GetNumGroupMembers",
     "GetNumLootItems", "GetNumQuestChoices", "GetNumSkillLines", "GetNumTrainerServices", "GetPlayerFacing",
-    "GetQuestDifficultyColor", "GetQuestGreenRange", "GetQuestID", "GetQuestLogIndexByID", "GetQuestReward",
+    "GetQuestDifficultyColor", "GetQuestGreenRange", "GetQuestID", "GetQuestLogIndexByID", "GetQuestLogQuestText", "GetQuestLogSelection", "SelectQuestLogEntry", "HandleModifiedItemClick", "RegisterStateDriver", "GetQuestReward",
     "GetRealZoneText", "GetSkillLineInfo", "GetSpellInfo", "GetSpellSubtext", "GetSpellTexture",
     "GetSubZoneText", "GetTime", "GetTrainerServiceInfo", "GetUnitSpeed", "GetXPExhaustion", "hooksecurefunc",
     "InCombatLockdown", "IsFalling", "IsFlying", "IsInGroup", "IsInInstance", "IsInRaid", "IsModifiedClick",

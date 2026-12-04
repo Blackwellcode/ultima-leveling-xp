@@ -1,5 +1,6 @@
 -- Quest-Automatik: nimmt Quests der angezeigten Schritte an und gibt sie ab. Nur Quests, die die Route
--- gerade verlangt; alles andere bleibt dir überlassen. Umschalt gedrückt halten setzt die Automatik aus.
+-- verlangt: Annahmen der angezeigten Schritte und kommender Schritte, deren Questgeber in deiner Nähe steht
+-- (Reihenfolge egal); alles andere bleibt dir überlassen. Umschalt gedrückt halten setzt die Automatik aus.
 -- Quests, die die Quelle von der Automatik ausnimmt (a.na: PvP-Markierung, Eskorten ...), bleiben Handarbeit.
 -- Belohnungen mit Auswahl (mehr als ein Gegenstand) wählt Ultima nie selbst.
 -- Jede Entscheidung landet kurz im Protokoll ns.db.autoLog (die letzten 40 Zeilen, in den gespeicherten
@@ -49,6 +50,12 @@ local function Wanted()
                 names[a.q] = names[a.q] or S.QuestTitle(a.q) or DataTitle(a)
             end
         end
+    end
+    -- Questgeber kommender Schritte in deiner Nähe: Reihenfolge egal (R.NearbyAccepts)
+    for _, a in ipairs(R.NearbyAccepts(view, player)) do
+        accept[a.q] = true
+        if a.na then manual.accept[a.q] = true end
+        names[a.q] = names[a.q] or S.QuestTitle(a.q) or DataTitle(a)
     end
     -- Sperre gewinnt, auch wenn ein anderer gezeigter Schritt dieselbe Quest ohne Sperre führt
     for q in pairs(manual.accept) do accept[q] = nil end

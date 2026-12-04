@@ -187,6 +187,39 @@ function S.InMap(m)
     return false
 end
 
+-- Questziel-Text aus dem Questlog ("Bring 8 Gnoll Paws to ..."), Client-Sprache; nil, wenn die Quest nicht im Log
+-- ist oder der Client keinen Text liefert. Gibt es eine Auswahl im Questlog, wird über sie gelesen: ein älterer
+-- Client, der den Index überhört, lieferte sonst den Text der gerade gewählten Quest (Release-Prüfung 2026-12-04).
+-- Die vorige Auswahl wird danach wiederhergestellt (noSelect: die Auswahl nicht anfassen). Ohne Auswahl-API: Index.
+function S.QuestGoalText(q, noSelect)
+    if not S.OnQuest(q) then return nil end
+    local index = C_QuestLog.GetLogIndexForQuestID and C_QuestLog.GetLogIndexForQuestID(q)
+        or (GetQuestLogIndexByID and GetQuestLogIndexByID(q))
+    if not index or index == 0 or not GetQuestLogQuestText then return nil end
+    local goal
+    if SelectQuestLogEntry and GetQuestLogSelection then
+        local previous = GetQuestLogSelection()
+        if previous == index then
+            _, goal = GetQuestLogQuestText()
+        elseif not noSelect then
+            SelectQuestLogEntry(index)
+            _, goal = GetQuestLogQuestText()
+            if previous then SelectQuestLogEntry(previous) end
+        end
+    else
+        _, goal = GetQuestLogQuestText(index)
+    end
+    if type(goal) ~= "string" or (ns.IsSecret and ns.IsSecret(goal)) or goal == "" then return nil end
+    return goal
+end
+
+-- Ort, an den der Ruhestein gebunden ist (Client-Sprache); nil, wenn unbekannt oder geschützt
+function S.BindLocation()
+    local place = GetBindLocation and GetBindLocation()
+    if place == nil or (ns.IsSecret and ns.IsSecret(place)) or place == "" then return nil end
+    return place
+end
+
 -- Ist der Ruhestein an Gebiet area gebunden? GetBindLocation und GetAreaInfo liefern beide Client-Sprache.
 function S.BoundTo(area)
     local name = area and S.AreaName(area)
@@ -218,7 +251,8 @@ end
 
 -- Abklingzeit eines Gegenstands oder Zaubers: Start, Dauer (Sekunden, GetTime-Zeit). nil, wenn unbekannt oder im
 -- Kampf geschützt (dann trifft keine Bedingung zu).
-function S.Cooldown(ctype, id)
+-- raw: nur die eigene Abklingzeit (Knopf benutzt genau diesen Gegenstand), ohne den Schamanen-Ausgleich unten
+function S.Cooldown(ctype, id, raw)
     if not id then return nil end
     local start, duration
     if ctype == "item" then
@@ -235,7 +269,7 @@ function S.Cooldown(ctype, id)
     if ns.IsSecret and (ns.IsSecret(start) or ns.IsSecret(duration)) then return nil end
     if type(start) ~= "number" or type(duration) ~= "number" then return nil end
     -- Ruhestein (6948) beim Schamanen mit Astralem Rückruf (556): das frühere Ende zählt, wie in der Quelle
-    if ctype == "item" and id == 6948 and IsPlayerSpell and IsPlayerSpell(556) then
+    if not raw and ctype == "item" and id == 6948 and IsPlayerSpell and IsPlayerSpell(556) then
         local s2, d2 = S.Cooldown("spell", 556)
         if s2 and s2 + d2 < start + duration then start, duration = s2, d2 end
     end

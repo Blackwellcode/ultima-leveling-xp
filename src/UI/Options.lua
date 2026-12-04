@@ -102,6 +102,8 @@ local CATEGORIES = {
         { type = "toggle", path = "hints", label = "Show hints" },
         { type = "step", path = "hintCount", label = "Hints per step", min = 1, max = 3, step = 1, fmt = "n" },
         { type = "toggle", path = "showNext", label = "Show the next step" },
+        { type = "toggle", path = "questInfo", label = "Show what to do for each quest",
+          hint = "Short goal text from your quest log below the quest's line." },
     } },
     { key = "auto", label = "Automation", options = {
         { type = "note", label = "Hold Shift to pause all automation for one interaction." },

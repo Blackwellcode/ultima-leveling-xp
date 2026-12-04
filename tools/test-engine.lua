@@ -1542,5 +1542,74 @@ do
         and R.HasTurnin(own, 900363, S.Player()) == 3)
 end
 
+-- Ruhestein (Bericht 2026-12-01): Binde-Schritt nennt den Ort, Benutzen-Schritt das Ziel; "Hearth to Nijel's
+-- Point" ist nichts zu tun, wenn der Ruhestein woanders gebunden ist.
+do
+    local realBind = S.BindLocation
+    S.BindLocation = function() return W.bound and ("Area " .. W.bound) or nil end
+    local home = { "home", area = 442, place = "Nijel's Point", t = "Set your Hearthstone to Nijel's Point" }
+    local text = ns.Text.Action(home)
+    check("Ruhestein binden: Zeile nennt den Ort", text:find("Area 442", 1, true) ~= nil, text)
+    local homeNoArea = { "home", place = "Nijel's Point" }
+    check("Ruhestein binden: ohne Gebiets-ID der Ort aus den Daten", ns.Text.Action(homeNoArea):find("Nijel's Point", 1, true) ~= nil,
+        ns.Text.Action(homeNoArea))
+    ResetWorld(35)
+    local realBoundTo = S.BoundTo
+    S.BoundTo = function(area) local b = S.BindLocation(); return b ~= nil and S.AreaName(area) == b end
+    local ctx = { routeId = "x", si = 1, ai = 1 }
+    -- Nijel's Point (608) mit Gasthaus 6080 als gleichwertig; Astranaar (415) ist ein bekannter anderer Bindeort
+    local hs = { "hs", area = 608, alt = { 6080 }, place = "Nijel's Point", t = "Hearth to Nijel's Point" }
+    W.bound = 415
+    check("Ruhestein benutzen: Zeile nennt den gebundenen Ort", ns.Text.Action(hs):find("Area 415", 1, true) ~= nil, ns.Text.Action(hs))
+    check("Ruhestein benutzen: an bekanntem anderem Ort gebunden -> nichts zu tun", P.Done(hs, ctx) == true)
+    W.bound = 608
+    check("Ruhestein benutzen: dort gebunden -> bleibt offen", P.Done(hs, ctx) == false)
+    W.bound = 6080
+    check("Ruhestein benutzen: im Gasthaus des Ortes gebunden -> bleibt offen", P.Done(hs, ctx) == false)
+    W.bound = 987654
+    check("Ruhestein benutzen: unbekannter Bindeort (Gasthaus ohne Beleg) -> bleibt offen", P.Done(hs, ctx) == false)
+    W.bound = nil
+    check("Ruhestein benutzen: Bindung unbekannt -> bleibt offen", P.Done(hs, ctx) == false)
+    local realName = S.AreaName
+    S.AreaName = function() return nil end
+    W.bound = 415
+    check("Ruhestein benutzen: Gebietsnamen nicht geladen -> bleibt offen", P.Done(hs, ctx) == false)
+    S.AreaName = realName
+    -- Binde-Schritt: im Gasthaus des Ortes gebunden zählt als erledigt
+    local home2 = { "home", area = 150, alt = { 2104 }, place = "Menethil Harbor" }
+    W.bound = 2104
+    check("Ruhestein binden: Gasthaus des Ortes zählt als gebunden", P.Done(home2, ctx) == true)
+    S.BoundTo = realBoundTo
+    -- echte Daten: Gasthäuser aus der Quelle, Shadowprey korrigiert
+    local found = {}
+    for _, r in ipairs(ns.routes) do
+        for _, st in ipairs(r.s) do
+            for _, a in ipairs(st.a) do
+                if (a[1] == "hs" or a[1] == "home") and a.place then
+                    found[a[1] .. ":" .. a.place] = { a.area or a.parea, table.concat(a.alt or {}, ",") }
+                end
+            end
+        end
+    end
+    local k, m = found["hs:Kharanos"], found["hs:Menethil Harbor"]
+    check("Daten: Kharanos kennt Thunderbrew (2102), Menethil die Deepwater Tavern (2104)",
+        k and k[2]:find("2102", 1, true) ~= nil and m and m[2]:find("2104", 1, true) ~= nil,
+        tostring(k and k[2]) .. " / " .. tostring(m and m[2]))
+    -- echte Daten: Nijel's Point kennt sein Gebiet
+    local withArea, total = 0, 0
+    for _, r in ipairs(ns.routes) do
+        for _, st in ipairs(r.s) do
+            for _, a in ipairs(st.a) do
+                if a[1] == "hs" and a.t and a.t:find("Nijel's Point", 1, true) then
+                    total = total + 1
+                    if a.area then withArea = withArea + 1 end
+                end
+            end
+        end
+    end
+    check("Daten: Ruhestein nach Nijel's Point kennt das Gebiet", total > 0 and withArea == total, withArea .. " von " .. total)
+    S.BindLocation = realBind
+end
+
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))
 os.exit(fails == 0 and 0 or 1)

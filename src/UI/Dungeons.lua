@@ -136,6 +136,20 @@ local function Label(parent, size, color, weight)
     return ns.Label(parent, size, color, "OVERLAY", weight)
 end
 
+local MARK_DONE = "|TInterface\\RaidFrame\\ReadyCheck-Ready:12:12|t "
+local MARK_LOG = "> "
+local MARK_LOW = "! "
+local MARK_OPEN = "- "
+
+-- Farbe und Zeichen einer Dungeon-Quest im Tooltip (ns.DungeonQuestState für die Tests)
+local function DungeonQuestState(q, player)
+    if S.TurnedIn(q.q) then return C.warn, MARK_DONE end
+    if S.OnQuest(q.q) then return C.ok, MARK_LOG end
+    if q.a.lv and q.a.lv > player.level then return C.bad, MARK_LOW end
+    return C.text, MARK_OPEN
+end
+ns.DungeonQuestState = DungeonQuestState
+
 -- Tooltip einer Kachel: Level der Quests, jede Quest mit ihrem Mindestlevel, Zustand als Farbe
 local function FillTooltip(tooltip, d)
     tooltip:SetText(d.name, 1, 1, 1, 1, true)
@@ -156,18 +170,16 @@ local function FillTooltip(tooltip, d)
         tooltip:AddLine(ns.F("%d in your quest log", d.active), C.text2[1], C.text2[2], C.text2[3], true)
     end
     tooltip:AddLine(" ")
+    -- Zustand je Quest als Farbe plus Zeichen davor (Bericht 2026-12-04: Grau für erledigt war von offenen
+    -- Quests kaum zu unterscheiden): gelb mit Haken erledigt, grün im Questlog, rot Level zu niedrig, weiß offen
     for _, q in ipairs(R.DungeonQuests(d.route, player)) do
-        local c
-        if S.TurnedIn(q.q) then c = C.text3
-        elseif S.OnQuest(q.q) then c = C.text
-        elseif q.a.lv and q.a.lv > player.level then c = C.warn
-        else c = C.text2 end
+        local c, mark = DungeonQuestState(q, player)
         local name = T.QuestName(q.a)
         local line = q.a.lv and ns.F("%s (level %d)", name, q.a.lv) or name
-        tooltip:AddLine(line, c[1], c[2], c[3], true)
+        tooltip:AddLine(mark .. line, c[1], c[2], c[3], true)
     end
-    tooltip:AddLine(L["Grey: done. White: in your quest log. Yellow: your level is too low."],
-        C.text3[1], C.text3[2], C.text3[3], true)
+    tooltip:AddLine(L["Yellow: done. Green: in your quest log. Red: your level is too low. White: still open."],
+        C.text2[1], C.text2[2], C.text2[3], true)
     if d.current then
         tooltip:AddLine(L["Running now."], C.text[1], C.text[2], C.text[3], true)
     elseif d.locked then
@@ -552,6 +564,7 @@ function ns.ToggleDungeonPicker()
     if not frame then Build() end
     if frame:IsShown() then frame:Hide() return end
     if ns.HideRoutePicker then ns.HideRoutePicker() end
+    if ns.HideNavi then ns.HideNavi() end
     frame:SetScale(ns.db and ns.db.window and ns.db.window.scale or 1)
     frame.Render(true) -- erst die Größe, dann die Lage (sie hängt von der Höhe ab)
     Place()
