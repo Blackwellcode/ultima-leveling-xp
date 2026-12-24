@@ -12,9 +12,12 @@ function ns.NPC(name)
     return ns.npcNames and ns.npcNames[name] or name
 end
 
+-- Hausstil: Namen (Person, Quest, Gegenstand, Objekt) in einer Hervorhebung, der hellen Schrift (ink) vor dem
+-- gedämpften Hinweistext; eigene Farben nur für Zustände (Gegner, Warnung). Der Glutakzent bleibt dem Ziel.
+local NAME = "ecebe6"
 local MARK_COLOR = {
-    enemy = "ff5f4a", friendly = "4ade80", loot = "38bdf8", pick = "d946ef", buy = "22c55e",
-    warn = "facc15", quest = "fbbf24", item = "60a5fa",
+    enemy = "ff5f4a", friendly = NAME, loot = NAME, pick = NAME, buy = NAME,
+    warn = "facc15", quest = NAME, item = NAME,
 }
 
 -- {kind:Inhalt} -> farbiger Text, unbekannte Arten in Hinweisfarbe.
@@ -23,7 +26,7 @@ function T.Render(s)
     s = s:gsub("{(%l+):(.-)}", function(kind, inner)
         -- Personen-Marken tragen englische NPC-Namen, teils mit "::ID" am Ende
         if kind == "friendly" or kind == "enemy" then inner = ns.NPC((inner:gsub("::%d+$", ""))) end
-        return "|cff" .. (MARK_COLOR[kind] or "cbd5e1") .. inner .. "|r"
+        return "|cff" .. (MARK_COLOR[kind] or NAME) .. inner .. "|r"
     end)
     return s
 end
@@ -99,6 +102,46 @@ local function ItemLabel(i)
     return S.ItemName(i) or ns.F("Item %s", tostring(i))
 end
 
+-- Bank-Schritte: die Daten tragen nur die Item-IDs ("5233,5234,5996"); Namen aus dem Spiel, noch nicht geladene
+-- Items werden angefordert (GET_ITEM_INFO_RECEIVED zeichnet neu) und bis dahin als "Item <ID>" genannt
+-- Einlagern: nur Items nennen, die du gerade in den Taschen hast (Bericht 2026-12-06: 25 Namen, die meisten gar nicht
+-- dabei); hast du keines davon, bleibt die ganze Liste stehen. Serien wie "Buch - Seite 1", "Buch - Seite 4" werden
+-- zu "Buch - Seite 1, 4" zusammengefasst, sprachunabhängig über den gemeinsamen Namen vor der Zahl.
+local function Held(i)
+    local count = (C_Item and C_Item.GetItemCount) or GetItemCount
+    if not count then return nil end
+    return (count(i) or 0) > 0
+end
+
+local function BankItems(raw, deposit)
+    local ids = {}
+    for id in tostring(raw or ""):gmatch("%d+") do ids[#ids + 1] = tonumber(id) end
+    if #ids == 0 then return nil end
+    if deposit then
+        local held = {}
+        for _, i in ipairs(ids) do if Held(i) then held[#held + 1] = i end end
+        if #held > 0 then ids = held end
+    end
+    local groups, order = {}, {}
+    for _, i in ipairs(ids) do
+        local name = S.ItemName(i)
+        if not name and C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(i) end
+        local head, num
+        -- Platzhalter "Item 1234" (noch nicht geladen) nie zu einer Serie zusammenfassen
+        if name then head, num = name:match("^(.-%s)(%d+)$") else name = ns.F("Item %s", tostring(i)) end
+        local key = head or name
+        if not groups[key] then groups[key] = { nums = {} } order[#order + 1] = key end
+        if head then groups[key].nums[#groups[key].nums + 1] = num end
+    end
+    local names = {}
+    for _, key in ipairs(order) do
+        local nums = groups[key].nums
+        local label = #nums > 0 and (key .. table.concat(nums, ", ")) or key
+        names[#names + 1] = "|cff" .. MARK_COLOR.item .. label .. "|r"
+    end
+    return table.concat(names, "; ")
+end
+
 -- Haupttext, Fortschritt (vorhanden, benoetigt) und Hinweis.
 function T.Action(a)
     local tag = a[1]
@@ -138,6 +181,12 @@ function T.Action(a)
     if tag == "zone" then return ns.F("Travel to %s", Destination(a)), nil, nil, hint end
     if tag == "subzone" then return ns.F("Travel to %s", S.AreaName(a.area) or "?"), nil, nil, hint end
     if tag == "abandon" then return ns.F("Abandon: %s", Quest(a)), nil, nil, hint end
+    if tag == "bankdeposit" or tag == "bankwithdraw" then
+        local items = BankItems(a.raw, tag == "bankdeposit")
+        if not items then return hint, nil, nil, nil end
+        if tag == "bankdeposit" then return ns.F("Bank: deposit %s", items), nil, nil, nil end
+        return ns.F("Bank: withdraw %s", items), nil, nil, nil
+    end
     if tag == "vendor" then return hint or L["Vendor: empty your bags"], nil, nil, nil end
     if tag == "trainer" then return hint or L["Visit your class trainer"], nil, nil, nil end
     if tag == "use" or tag == "equip" then return hint or ns.F("Use: %s", ItemLabel(a.i)), nil, nil, nil end

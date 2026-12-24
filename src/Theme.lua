@@ -16,6 +16,8 @@ end
 T.color = {
     surface = hex("16171A", 0.97),
     surface2 = hex("1E2024", 1),
+    plateEdge = hex("111111", 1), -- Plakettenrahmen wie EllesmereUI für Einheiten ohne Levelfarbe
+    iconTint = hex("FFFFFF", 1), -- Spielsymbole ungefärbt zeigen
     ink = hex("ECEBE6", 1),
     ink2 = hex("C9C8C2", 1),
     muted = hex("9B9EA6", 1),

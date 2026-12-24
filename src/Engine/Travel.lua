@@ -108,7 +108,7 @@ local walkNets = {}      -- [ci] = { nodes = { { x, y, m } }, byMap = { [m] = { 
 
 -- Netz eines Kontinents (erst bei Bedarf: nur dein Kontinent wird gerechnet)
 local function BuildWalkNet(want)
-    local net = { nodes = {}, byMap = {}, d = {} }
+    local net = { nodes = {}, byMap = {}, d = {}, nx = {} }
     local function NodeOf(m, x, y, ci)
         for _, i in ipairs(net.byMap[m] or {}) do
             local n = net.nodes[i]
@@ -137,10 +137,12 @@ local function BuildWalkNet(want)
     end
     local ci = want
     do
-        local n, d = #net.nodes, net.d
+        -- nx[i][j]: nächster Punkt auf dem kürzesten Weg von i nach j (für die Etappen des Laufwegs, T.WalkPath)
+        local n, d, nx = #net.nodes, net.d, net.nx
         for i = 1, n do
-            d[i] = {}
+            d[i], nx[i] = {}, {}
             for j = 1, n do
+                nx[i][j] = j
                 local a, b = net.nodes[i], net.nodes[j]
                 -- innerhalb einer Zone Luftlinie; zwischen Zonen nur über einen Übergang (unten)
                 if i == j then
@@ -158,12 +160,13 @@ local function BuildWalkNet(want)
         for k = 1, n do
             local dk = d[k]
             for i = 1, n do
-                local di = d[i]
+                local di, nxi = d[i], nx[i]
                 local dik = di[k]
                 if dik < FAR then
+                    local toK = nxi[k]
                     for j = 1, n do
                         local via = dik + dk[j]
-                        if via < di[j] then di[j] = via end
+                        if via < di[j] then di[j], nxi[j] = via, toK end
                     end
                 end
             end
@@ -175,13 +178,12 @@ end
 
 -- Weglänge in Yards von a nach b auf Kontinent ci; am, bm: Karten der beiden Punkte (nil: unbekannt -> Luftlinie).
 -- Ohne Verbindung der beiden Zonen im Netz bleibt die Luftlinie (fehlende Daten machen nichts schlechter als bisher).
-local function WalkDistance(ci, ax, ay, bx, by, am, bm)
-    local straight = S.WorldDistance(ci, ax, ay, bx, by) or FAR
-    if not (am and bm) or am == bm or straight >= FAR then return straight end
+-- Kürzester Weg über das Netz: Länge, erster und letzter Netzpunkt (nil ohne Verbindung) und das Netz
+local function WalkRoute(ci, ax, ay, bx, by, am, bm)
     local net = walkNets[ci] or BuildWalkNet(ci)
     local from, to = net and net.byMap[am], net and net.byMap[bm]
-    if not (from and to) then return straight end
-    local best
+    if not (from and to) then return nil end
+    local best, bi, bj
     for _, i in ipairs(from) do
         local ni = net.nodes[i]
         local toI = S.WorldDistance(ci, ax, ay, ni.x, ni.y) or FAR
@@ -190,14 +192,43 @@ local function WalkDistance(ci, ax, ay, bx, by, am, bm)
             if di[j] < FAR then
                 local nj = net.nodes[j]
                 local total = toI + di[j] + (S.WorldDistance(ci, nj.x, nj.y, bx, by) or FAR)
-                if not best or total < best then best = total end
+                if not best or total < best then best, bi, bj = total, i, j end
             end
         end
     end
+    return best, bi, bj, net
+end
+
+local function WalkDistance(ci, ax, ay, bx, by, am, bm)
+    local straight = S.WorldDistance(ci, ax, ay, bx, by) or FAR
+    if not (am and bm) or am == bm or straight >= FAR then return straight end
+    local best = WalkRoute(ci, ax, ay, bx, by, am, bm)
     if not best then return straight end
     return math.max(straight, best)
 end
 T.WalkDistance = WalkDistance
+
+-- Zonenübergänge auf dem Fußweg von a nach b, in Reihenfolge: je Übergang der erste Punkt in der neuen Zone
+-- { m, x, y, ci, from = Karte davor }. Leer, wenn a und b in derselben Zone liegen oder das Netz sie nicht verbindet.
+function T.WalkPath(ci, ax, ay, bx, by, am, bm)
+    local path = {}
+    if not (am and bm) or am == bm then return path end
+    local _, i, j, net = WalkRoute(ci, ax, ay, bx, by, am, bm)
+    if not i then return path end
+    local prevM = am
+    local guard = #net.nodes + 1
+    while i and guard > 0 do
+        local n = net.nodes[i]
+        if n.m ~= prevM then
+            path[#path + 1] = { m = n.m, x = n.x, y = n.y, ci = ci, from = prevM }
+            prevM = n.m
+        end
+        if i == j then break end
+        i = net.nx[i][j]
+        guard = guard - 1
+    end
+    return path
+end
 -- Netz neu aufbauen (Tests, geänderte Daten)
 function T.ResetWalk() walkNets = {} end
 
@@ -348,6 +379,28 @@ local function Search(nodes, start, goal, hearthNode, fromArrival)
     return dist[goal], chain
 end
 
+-- Fußweg zwischen zwei Knoten über Zonengrenzen: je Übergang eine Etappe „Laufe zu <Zone>“, der Pfeil zeigt auf
+-- den ersten Punkt in der neuen Zone (Bericht 2026-12-04: der Weg nach Tanaris über die Schimmernden Ebenen war nicht
+-- zu sehen). Wer die Grenze überschritten hat, steht in der neuen Zone; der nächste Plan beginnt dort.
+local CROSS_RADIUS = 40
+local function CrossLegs(legs, from, to)
+    if not (from and to) or from.ci ~= to.ci then return end
+    for _, p in ipairs(T.WalkPath(from.ci, from.x, from.y, to.x, to.y, from.m, to.m)) do
+        legs[#legs + 1] = { kind = "goto", text = ns.F("Go to %s", ZoneName(p.m)), sub = ZoneName(p.from),
+            point = { m = p.m, x = p.x, y = p.y, w = true, ci = p.ci, r = CROSS_RADIUS }, done = false, icon = "goto" }
+    end
+end
+
+-- Nur laufen, aber über Zonengrenzen: die Übergänge als Etappen, dann weiter zum Ziel; nil ohne Übergang
+local function WalkLegs(a, px, py, pci, tx, ty, pm, tm)
+    local legs = {}
+    CrossLegs(legs, { x = px, y = py, ci = pci, m = pm }, { x = tx, y = ty, ci = pci, m = tm })
+    if #legs == 0 then return nil end
+    legs[#legs + 1] = { kind = "info", text = ns.F("Continue to your destination in %s", ZoneName(a.m, a.z)), done = false,
+        icon = "goto" }
+    return legs
+end
+
 -- Kette in Etappen für Panel und Pfeil übersetzen. firstDone: erste Etappe ist schon erreicht (am Ort).
 local function Legs(chain, a, px, py, pci, saved)
     local flights = T.Flights()
@@ -357,6 +410,8 @@ local function Legs(chain, a, px, py, pci, saved)
     while i <= #chain do
         local step, nextStep = chain[i], chain[i + 1]
         local n = step.node
+        -- schon erreichter Hafen (auf dem Schiff): kein Weg mehr dorthin
+        if step.via == "walk" and not step.reached then CrossLegs(legs, chain[i - 1].node, n) end
         if step.via == "walk" and nextStep and nextStep.via == "fly" and n.kind == "fp" then
             local node = flights[n.id]
             local here = chain[i - 1].node
@@ -411,7 +466,8 @@ local function PlanGraph(a, px, py, pci, tx, ty, tci)
     local sameCi = pci == tci
     local pm, tm = PlayerMap(), a.m
     local walk = sameCi and WalkTime(pci, px, py, tx, ty, pm, tm) or nil
-    if sameCi and walk < ns.db.travel.minSaving then return nil end
+    -- nur laufen: über Zonengrenzen trotzdem die Übergänge als Etappen (WalkLegs), sonst kein Plan
+    if sameCi and walk < ns.db.travel.minSaving then return WalkLegs(a, px, py, pci, tx, ty, pm, tm) end
     -- Hafen schon erreicht und auf dem Schiff (noch derselbe Kontinent bis zum Ladebildschirm): dieser Hafen
     -- bleibt erledigt, die Suche beginnt an seiner Ankunft
     local now = S.Now() or 0
@@ -436,7 +492,7 @@ local function PlanGraph(a, px, py, pci, tx, ty, tci)
         end
         local time, chain = Search(nodes, start, goal, hearthNode, fromArrival)
         if chain and dockNode then
-            table.insert(chain, 1, { node = dockNode, via = "walk" })
+            table.insert(chain, 1, { node = dockNode, via = "walk", reached = true })
             table.insert(chain, 1, { node = start })
             chain[3].via = "ride"
         end
@@ -459,16 +515,18 @@ local function PlanGraph(a, px, py, pci, tx, ty, tci)
         if plainTime and plainTime - time < HEARTH_MIN_SAVING then time, chain = plainTime, plainChain end
     end
     if not chain then
-        if sameCi then return nil end
+        if sameCi then return WalkLegs(a, px, py, pci, tx, ty, pm, tm) end
         return { { kind = "info", text = ns.F("Travel to %s: no ferry connection in the data", ZoneName(a.m, a.z)) } }
     end
-    -- nur laufen: kein Plan; auf einem Kontinent nur mit deutlicher Ersparnis
+    -- nur laufen: nur die Zonenübergänge; auf einem Kontinent Flug oder Fähre nur mit deutlicher Ersparnis
     local transport = false
     for _, step in ipairs(chain) do if step.via and step.via ~= "walk" then transport = true end end
-    if not transport then return nil end
+    if not transport then return sameCi and WalkLegs(a, px, py, pci, tx, ty, pm, tm) or nil end
     local saved
     if sameCi then
-        if walk - time < math.max(ns.db.travel.minSaving, walk * MIN_SAVING_SHARE) then return nil end
+        if walk - time < math.max(ns.db.travel.minSaving, walk * MIN_SAVING_SHARE) then
+            return WalkLegs(a, px, py, pci, tx, ty, pm, tm)
+        end
         saved = math.floor((walk - time) / 60 + 0.5)
     end
     local legs = Legs(chain, a, px, py, pci, saved)

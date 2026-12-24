@@ -183,8 +183,24 @@ local function Handle(msg)
         if ns.questieIncompatible then
             print(ns.PREFIX .. ns.F("This Questie version is not supported, quest markers stay off (%s).", ns.questieIncompatible))
         end
+    elseif cmd == "help" then
+        -- Eine Zeile je Befehl, englische Befehlsnamen (die deutschen gelten ebenso); status/debug für Fehlerberichte
+        print(ns.PREFIX .. L["Commands (also /ulx):"])
+        local HELP = {
+            { "", L["Show or hide the window"] }, { "travel <zone>", L["Travel window, or travel to a zone (off stops)"] },
+            { "routes", L["Route window"] }, { "auto", L["Pick the best route for your level"] },
+            { "dungeon", L["Dungeon window"] }, { "arrow", L["Arrow on or off"] }, { "options", L["Options"] },
+            { "quests", L["Quest automation on or off"] }, { "hints", L["Route hints on or off"] },
+            { "border", L["Level border on nameplates on or off"] }, { "talents", L["Leveling talents in chat"] },
+            { "language <code>", L["Show or set the language (auto, de, en, …)"] }, { "welcome", L["Welcome guide"] },
+            { "trails [reset]", L["Learned walking trails (reset deletes them)"] },
+            { "reset", L["Reset window and arrow positions"] }, { "status | debug", L["For bug reports: state and debug output"] },
+            { "help", L["This list"] },
+        }
+        for _, h in ipairs(HELP) do print(ns.F("  /ultima %s — %s", h[1], h[2])) end
     else
-        print(ns.PREFIX .. L["/ultima [options | arrow | routes | dungeon | welcome | auto | quests | talents | border | hints | language | reset | status | debug]"])
+        print(ns.PREFIX .. ns.F("Unknown command: %s. All commands: /ultima help", cmd))
+        print(ns.PREFIX .. L["/ultima [options | arrow | routes | dungeon | travel <zone> | trails | welcome | auto | quests | talents | border | hints | language | reset | status | debug | help]"])
     end
 end
 

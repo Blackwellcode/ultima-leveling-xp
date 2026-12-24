@@ -1,4 +1,4 @@
--- Minimap-Symbol mit eigenem Logo. Links: Panel ein/aus. Rechts: Routenwahl. Umschalt-Links: Pfeil ein/aus.
+-- Minimap-Symbol mit eigenem Logo. Links: Panel ein/aus. Rechts: Optionen. Mittelklick: Wohin?. Umschalt: Pfeil ein/aus.
 local _, ns = ...
 local ICON = "Interface\\AddOns\\" .. ns.NAME .. "\\Textures\\ulx-minimap-icon"
 
@@ -21,7 +21,7 @@ ns.On("READY", function()
             elseif button == "MiddleButton" then
                 -- das Fenster trägt geschützte Knöpfe: im Kampf nicht ein- oder ausblenden
                 if ns.panel and not ns.panel:IsShown() and not InCombatLockdown() then ns.panel:Show() end
-                ns.ToggleRoutePicker()
+                ns.Where.Toggle()
             else
                 ns.TogglePanel()
             end
@@ -31,13 +31,13 @@ ns.On("READY", function()
             local view = ns.view
             if view and view.route then tooltip:AddLine(ns.Runner.DisplayName(view.route), ns.COLORS.text[1], ns.COLORS.text[2], ns.COLORS.text[3]) end
             local muted = ns.COLORS.text3
-            for _, line in ipairs({ ns.L["Left: window"], ns.L["Right: options"], ns.L["Shift: arrow"] }) do
+            for _, line in ipairs({ ns.L["Left: window"], ns.L["Right: options"], ns.L["Middle: where to?"], ns.L["Shift: arrow"] }) do
                 tooltip:AddLine(line, muted[1], muted[2], muted[3])
             end
         end,
     })
     icon:Register(ns.NAME, launcher, ns.db.minimap)
-    -- Das Symbol öffnet die Routenwahl (Mittelklick): ein Klick darauf zählt für "Klick daneben" als drinnen
+    -- Das Symbol öffnet Wohin? (Mittelklick): ein Klick darauf zählt für "Klick daneben" als drinnen
     function ns.MinimapButton()
         return icon.GetMinimapButton and icon:GetMinimapButton(ns.NAME) or nil
     end

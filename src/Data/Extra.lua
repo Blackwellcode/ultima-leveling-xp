@@ -1,8 +1,7 @@
 -- Eigene Zusatz-Routen von Ultima.
 -- Schlafsack-Questreihe "Cozy Sleeping Bag", ab Level 14. Quellen: Warcraft Wiki "...and that note you found"
--- (Quest 79008 Allianz, 79007 Horde); Koordinaten aus zwei Guides (Stand 2026-11-12): method.gg "How to Get the
--- Cozy Sleeping Bag In WoW Forever" und wowseer.gg "Cozy Sleeping Bag".
---   Westfall 37.14/50.13, Barrens 46.12/74.32, Stonetalon Lager 40.6/52.4 (wowseer, Zelt), Mound of Dirt 39.6/49.8
+-- (Quest 79008 Allianz, 79007 Horde) und zwei oeffentliche Guides fuer die Koordinaten (Stand 2026-11-12).
+--   Westfall 37.14/50.13, Barrens 46.12/74.32, Stonetalon Lager 40.6/52.4 (Zelt), Mound of Dirt 39.6/49.8
 --   (beide), Loch Modan 49.45/12.91 (beide), Hillsbrad Rampe an der Mauer 87.36/49.62 (beide). Die Messenger Bag
 --   liegt hinter dem Tunnel auf der Mauer (Arathi 22.4/24.2); der Pfeil führt zur Rampe, der Hinweis erklärt den Rest.
 -- Die Routen werden erst nach dem Laden der Einstellungen gebaut (ns.BuildExtraRoutes), damit Hinweise und

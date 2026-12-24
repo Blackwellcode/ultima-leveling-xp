@@ -14,7 +14,7 @@ cd "$ROOT"
 DIST="$ROOT/dist"
 ADDONS_WIN="${ULTIMA_ADDONS:-E:\\World of Warcraft\\_forever_\\Interface\\AddOns}"
 NAME=UltimaLevelingXP
-VERSION=2.8.0
+VERSION=2.9.0
 DEPLOY=0; PACKAGE=0
 for a in "$@"; do
     case "$a" in
@@ -25,6 +25,18 @@ for a in "$@"; do
 done
 
 fail() { echo "FEHLER: $*" >&2; exit 1; }
+
+# 0. Datenstand: eingefrorener Snapshot (tools/snapshot.sh), außer die Umgebung nennt eine Quelle;
+#    relative Pfade, weil lua ein Windows-Programm ist und /f/... nicht kennt
+if [ -z "${ULTIMA_SOURCE:-}" ] && [ -f snapshot/VERSIONS.txt ]; then export ULTIMA_SOURCE="snapshot/source/"; fi
+if [ -z "${ULTIMA_QUESTIEDB:-}" ] && [ -f snapshot/questiedb/QuestieDB_Forever.toc ]; then
+    export ULTIMA_QUESTIEDB="snapshot/questiedb/QuestieDB_Forever.toc"
+fi
+if [ -f snapshot/VERSIONS.txt ] && [ "${ULTIMA_SOURCE:-}" = "snapshot/source/" ]; then
+    echo "Datenstand: Snapshot $(sed -n 's/^stand=//p' snapshot/VERSIONS.txt)"
+else
+    echo "Datenstand: Quelle ${ULTIMA_SOURCE:-Standardquelle}, QuestieDB ${ULTIMA_QUESTIEDB:-Standard} (Umgebung oder kein Snapshot)"
+fi
 
 # 1. Datenbank erzeugen und pruefen
 lua tools/convert.lua > dist.convert.log || { cat dist.convert.log; fail "Konverter"; }
@@ -138,10 +150,12 @@ Data\\Extra.lua
 Live.lua
 Auto.lua
 Loot.lua
+QuestItems.lua
 UI\\Bonus.lua
 UI\\Panel.lua
 UI\\Dungeons.lua
 UI\\Navi.lua
+UI\\Where.lua
 UI\\Item.lua
 Assist.lua
 UI\\Nav.lua

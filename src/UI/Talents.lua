@@ -9,8 +9,10 @@ local _, ns = ...
 local L = ns.L
 local T = ns.Talents
 local C, A1 = ns.COLORS, ns.ACCENT
+local SZ = ns.Theme.size
 
-local CARD_W, PAD, ROW_H, ICON = 236, 12, 30, 22
+local CARD_W, PAD, ROW_H, ICON = 236, 12, 34, 22
+local LINE = SZ.small + 3
 local card, glow, hooked
 local labels, rows = {}, {}
 local refreshQueued = false
@@ -48,11 +50,11 @@ local function Label(i, parent)
     local l = labels[i]
     if not l then
         l = CreateFrame("Frame", nil, parent)
-        l:SetSize(30, 13)
+        l:SetSize(30, LINE)
         l.bg = l:CreateTexture(nil, "BACKGROUND")
         l.bg:SetAllPoints()
         l.bg:SetColorTexture(C.panel[1], C.panel[2], C.panel[3], 0.9)
-        l.text = ns.Label(l, 10, C.text, "OVERLAY", "Bold")
+        l.text = ns.Label(l, SZ.small, C.text, "OVERLAY", "Bold")
         l.text:SetPoint("CENTER")
         labels[i] = l
     end
@@ -156,10 +158,10 @@ local function Row(i)
     row:SetSize(CARD_W - 2 * PAD, ROW_H)
     row.icon = ns.Icon(row, ICON)
     row.icon:SetPoint("LEFT", 0, 0)
-    row.name = ns.Label(row, 12, C.text, "OVERLAY", "Medium")
+    row.name = ns.Label(row, SZ.small, C.text, "OVERLAY", "Medium")
     row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 8, 1)
     row.name:SetJustifyH("LEFT")
-    row.info = ns.Label(row, 10, C.text2, "OVERLAY")
+    row.info = ns.Label(row, SZ.small, C.text2, "OVERLAY")
     row.info:SetPoint("BOTTOMLEFT", row.icon, "BOTTOMRIGHT", 8, -1)
     row.info:SetJustifyH("LEFT")
     rows[i] = row
@@ -174,27 +176,27 @@ local function Build(parent)
     ns.Round(card, "shadow", 24, { 0, 0, 0, 0.6 }, "BACKGROUND", -2, 14)
     ns.Round(card, "round", ns.Theme.radius.panel, C.panel, "BACKGROUND")
     ns.Round(card, "ring", ns.Theme.radius.panel, C.cardBorder, "BORDER")
-    card.title = ns.Label(card, ns.Theme.size.heading, C.text, "OVERLAY", "Bold")
+    card.title = ns.Label(card, SZ.heading, C.text, "OVERLAY", "Bold")
     card.title:SetPoint("TOPLEFT", PAD, -PAD)
     card.title:SetJustifyH("LEFT")
     card.prev = GlyphButton(card, "left", function() Cycle(-1) end)
     card.prev:SetPoint("TOPLEFT", card.title, "BOTTOMLEFT", 0, -8)
     card.nextButton = GlyphButton(card, "right", function() Cycle(1) end)
     card.nextButton:SetPoint("TOPRIGHT", card, "TOPRIGHT", -PAD, -PAD - 21)
-    card.build = ns.Label(card, 12, C.text, "OVERLAY", "Medium")
+    card.build = ns.Label(card, SZ.small, C.text, "OVERLAY", "Medium")
     card.build:SetPoint("LEFT", card.prev, "RIGHT", 6, 0)
     card.build:SetJustifyH("CENTER")
     -- Variante und Art der Wahl in eigener Zeile über die volle Breite
-    card.mode = ns.Label(card, 10, C.text3, "OVERLAY")
+    card.mode = ns.Label(card, SZ.small, C.text3, "OVERLAY")
     card.mode:SetPoint("TOPLEFT", card.prev, "BOTTOMLEFT", 0, -4)
     card.mode:SetJustifyH("CENTER")
-    card.points = ns.Label(card, 11, C.text2, "OVERLAY")
+    card.points = ns.Label(card, SZ.small, C.text2, "OVERLAY")
     card.points:SetPoint("TOPLEFT", card.mode, "BOTTOMLEFT", 0, -10)
     card.points:SetJustifyH("LEFT")
-    card.spent = ns.Label(card, 10, C.text3, "OVERLAY")
+    card.spent = ns.Label(card, SZ.small, C.text3, "OVERLAY")
     card.spent:SetPoint("TOPLEFT", card.points, "BOTTOMLEFT", 0, -3)
     card.spent:SetJustifyH("LEFT")
-    card.note = ns.Label(card, 11, C.text2, "OVERLAY")
+    card.note = ns.Label(card, SZ.small, C.text2, "OVERLAY")
     card.note:SetJustifyH("LEFT")
     card.note:SetWordWrap(true)
     card.rows = rows -- für den Oberflächen-Test (Breiten aller Zeilen)
@@ -284,7 +286,7 @@ local function FillCard(plan, err)
     card.note:SetText(table.concat(text, "\n"))
     local noteH = #text > 0 and ((card.note:GetStringHeight() or 0) + 10) or 0
     -- Titel, Build-Zeile, Variante/Modus, Punkte, Verteilt, Liste, Hinweise
-    card:SetHeight(PAD + 16 + 8 + 22 + 4 + 12 + 10 + 14 + 3 + 12 + y + noteH + PAD)
+    card:SetHeight(PAD + 16 + 8 + 22 + 4 + LINE + 10 + LINE + 3 + LINE + y + noteH + PAD)
 end
 
 -------------------------------------------------------------------------------

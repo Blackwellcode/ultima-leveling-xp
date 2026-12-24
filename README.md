@@ -5,11 +5,13 @@ Alliance and Horde: it tells you where to go, which quests to accept and turn in
 collect, and how to get there fastest. It keeps an eye on your bonuses, warns you about danger,
 and shows you which talent to take next, right inside your talent window.
 
-Free, open source (MIT), no ads, no account, no tracking. Available in 10 languages.
+Free. Code under the MIT License, route data under CC BY-NC-SA 4.0 (non-commercial, share alike).
+No ads, no account, no tracking. Available in 10 languages.
 
 <a href="https://github.com/Blackwellcode/ultima-leveling-xp/releases/latest/download/UltimaLevelingXP.zip"><img src="https://img.shields.io/badge/Download-UltimaLevelingXP.zip-33D6B0?style=for-the-badge&logo=github&logoColor=0d1117&labelColor=33D6B0&color=0d1117" alt="Download UltimaLevelingXP.zip" height="44"></a>
 &nbsp;
 <a href="https://buymeacoffee.com/blackwellcode"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=0d1117" alt="Buy me a coffee" height="44"></a>
+Wago: https://addons.wago.io/addons/ultima-leveling-xp
 
 [Features](#what-ultima-does) · [Talents](#leveling-talents) · [Installation](#installation) · [Commands](#commands) · [FAQ](#faq) · [Report a bug](https://github.com/Blackwellcode/ultima-leveling-xp/issues/new/choose) · [Deutsch](#deutsch)
 
@@ -51,8 +53,9 @@ everything you need into one compact window and keeps it up to date while you pl
   routes for a more careful pace and AoE routes for mages.
 - **It follows you.** Ultima picks the route that fits your level, recognizes what you have already
   done (accepted, completed and turned-in quests, learned spells, items in your bags, professions)
-  and moves on by itself. Steps you finished earlier are skipped, steps that cannot be done yet are
-  postponed instead of blocking the route.
+  and moves on by itself. Starting a route partway through picks up where your quest log and
+  finished quests say you are. Steps you finished earlier are skipped, steps that cannot be done
+  yet are postponed instead of blocking the route.
 - **It looks ahead.** If you skipped an earlier route, Ultima offers to finish it first. Steps that
   only make sense for your race, class or faction are filtered automatically.
 
@@ -61,14 +64,23 @@ everything you need into one compact window and keeps it up to date while you pl
 ![Route window](docs/screenshots/panel.webp)
 
 - **Header:** route name, step counter, progress of the route and your level.
-- **XP bar:** progress to the next level and the XP still missing.
+- **XP bar:** progress to the next level and the XP still missing; after two minutes of play also your XP per hour
+  and the time to the next level, measured over the last 15 minutes.
 - **Bonus tiles:** Rested, Well Fed, sleeping bag and camp at a glance (see below).
-- **NOW:** the current step with all its actions: go to an NPC or place (with distance and time to
-  arrival), accept, turn in, kill, collect, use an item, train, fly, set your Hearthstone.
-- **Hints:** short hints for the step, for example who to talk to or which object to click; floors
-  are announced ("upstairs", "downstairs").
+- **NOW:** one goal at a time. While travelling, the panel shows the current leg the arrow points to
+  with distance and time, and the remaining legs below. On a step it shows all actions: go to an NPC
+  or place, accept, turn in, kill, collect, use an item, train, fly, set your Hearthstone, and bank
+  items (showing only items you carry for deposits, grouping page series). Objectives you finish
+  along the way appear below under **Along the way**.
+- **Hints:** short hints for the step (capped at two lines, full text on hover), for example who to
+  talk to or which object to click; floors are announced ("upstairs", "downstairs").
 - **NEXT:** a preview of what comes after the current step.
-- **Buttons:** step back and forward, choose a route, open the options, collapse the window.
+- **Toolbar (eight buttons):** back (returns to the previous route at the start of a route and stops
+  at bank, vendor and trainer steps), skip, pause (stops automation, arrow, map pins and step list
+  for this character while progress still counts), route window, dungeon window, zone travel
+  window, options, collapse.
+- **Empty window:** tells you whether route data is missing, quest data is still loading, or no
+  route is chosen yet. Showing or hiding the window in combat waits until combat ends.
 - **Quest item and target buttons:** if a step asks you to use an item, a button appears next to the
   window; another button targets the NPC or enemy of the step.
 
@@ -76,11 +88,16 @@ everything you need into one compact window and keeps it up to date while you pl
 
 - **Arrow:** points to the next goal and shows distance and time to arrival. It switches to a check
   mark when you arrive, shows when the goal is on another floor and guides you back to your corpse
-  after a death.
+  after a death. Toggle with `/ultima arrow` or Shift-click on the minimap button.
 - **Map markers:** the goal on the world map and minimap, with a dotted path on the minimap.
-- **Travel planner:** for longer trips Ultima compares walking with flights and your Hearthstone and
-  suggests the fastest way. Only flight paths your character already knows are used, and a suggestion
-  only appears when it saves a noticeable amount of time (adjustable).
+- **Travel planner:** compares walking (leg by leg across zone borders, without climbing or jump
+  shortcuts) with flights, boats, zeppelins and your Hearthstone and suggests the fastest way. Only
+  flight paths your character already knows are used, and a suggestion only appears when it saves a
+  noticeable amount of time (adjustable).
+- **Dungeon window (`/ultima dungeon`):** lists dungeons with their quest levels and progress; click
+  one to collect its quests, then return to your route.
+- **Zone travel (`/ultima travel [zone]`):** opens the Travel window with zones grouped by level
+  for Eastern Kingdoms and Kalimdor, or starts navigation straight to a zone (`off` stops).
 
 ## Bonuses and warnings
 
@@ -104,6 +121,10 @@ for one interaction.
   if a quest offers a choice of rewards, Ultima never picks for you.
 - **Trainer:** buys exactly the spells the step asks for.
 - **Flight master:** selects the destination of the step.
+- **Fast loot:** with auto loot on, picks up everything at once.
+- **Finished quest items:** marks quest items whose quests are turned in inside the bag tooltip and
+  shows a button while the bank is open to deposit them in your character bank. Other items are
+  never touched, nothing is sold or destroyed.
 - **Professions:** steps like "farm until Cooking 10" are skipped when your skill is already higher.
 
 ## Leveling talents
@@ -133,7 +154,11 @@ spends talent points for you.
 ![Options window](docs/screenshots/options.png)
 
 Open with `/ultima options`, a right-click on the minimap button or the options button in the window.
-Eight pages: General, Route, Automation, Bonuses, Arrow and map, Nameplates, Talents, Language.
+Middle-click on the minimap button opens the last used of the Route, Dungeon or Travel windows;
+Shift-click toggles the arrow.
+Six pages: General (including language and welcome window), Route, Automation (including travel
+planner and finished quest items), Warnings (including bonus tiles and nameplates), Arrow and map,
+Talents (including professions along the route).
 Every change applies immediately, every page can be reset. The window scales automatically with your
 screen resolution and UI scale (can be turned off).
 
@@ -141,7 +166,21 @@ screen resolution and UI scale (can be turned off).
 
 English, German, French, Spanish, Italian, Portuguese (Brazil), Russian, Korean, Simplified Chinese
 and Traditional Chinese. The interface follows your game client unless you choose a language
-(`/ultima language`). Route texts and NPC names come in the language of your client.
+(`/ultima language`). Route texts and NPC names are loaded separately per client language; parts
+without a translation stay in English:
+
+| Language | Route texts | NPC names |
+|---|---|---|
+| English (built-in) | Yes (built-in) | Yes (built-in) |
+| German | Yes | Yes |
+| French | Yes | Yes |
+| Spanish | Yes | Yes |
+| Italian | not included | not included |
+| Portuguese (Brazil) | Yes | No |
+| Russian | No | Yes |
+| Korean | No | Yes |
+| Simplified Chinese | Yes | Yes |
+| Traditional Chinese | No | Yes |
 
 ## Installation
 
@@ -154,7 +193,7 @@ and Traditional Chinese. The interface follows your game client unless you choos
 |---|---|
 | `UltimaLevelingXP` | the addon |
 | `UltimaLevelingXP_A` / `UltimaLevelingXP_H` | routes for Alliance / Horde |
-| `UltimaLevelingXP_<language>` | route texts and NPC names for your client language |
+| `UltimaLevelingXP_<language>` | route texts and NPC names for your client language (where available; none for English or Italian) |
 
 The route and language folders are loaded on demand: your character only loads its own faction and
 language.
@@ -164,20 +203,25 @@ kept (they live in the `WTF` folder).
 
 ## Commands
 
-`/ultima` or `/ulx` shows or hides the window.
+`/ultima` or `/ulx` shows or hides the window (queued until combat ends if in combat).
 
 | Command | Effect |
 |---|---|
+| `/ultima help` | list all commands in chat |
 | `/ultima options` | open the options |
 | `/ultima arrow` | show or hide the arrow |
-| `/ultima routes` | choose a route |
+| `/ultima routes` | route window |
+| `/ultima dungeon` | dungeon window |
+| `/ultima travel [zone]` | travel window, or travel to a zone (`off` stops) |
 | `/ultima auto` | pick the best route for your level and explain the choice |
 | `/ultima quests` | quest automation on/off |
 | `/ultima talents` | your leveling build and the next talent point in chat |
 | `/ultima border` | level border on nameplates on/off |
 | `/ultima hints` | hints on/off |
 | `/ultima language [code]` | interface language, e.g. `en`, `de`, `auto` |
-| `/ultima reset` | reset window positions |
+| `/ultima welcome` | welcome guide |
+| `/ultima trails [reset]` | learned walking trails |
+| `/ultima reset` | reset window and arrow positions |
 | `/ultima status` | route state and diagnostics |
 | `/ultima debug` | technical details for bug reports |
 
@@ -208,7 +252,7 @@ while leveling, a coffee keeps the updates coming:
 
 <a href="https://buymeacoffee.com/blackwellcode"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="48" width="174"></a>
 
-Just as helpful: a ⭐ on GitHub helps other players find the addon, and every reported wrong step
+Just as helpful: a star on GitHub helps other players find the addon, and every reported wrong step
 makes the routes better for everyone.
 
 ## Licenses
@@ -219,9 +263,12 @@ makes the routes better for everyone.
 - Libraries in `libs/` (LibStub, CallbackHandler, HereBeDragons, LibDataBroker, LibDBIcon) keep their
   own licenses, see `assets/CREDITS.txt`.
 
-For developers: `src/` holds the addon code (Lua 5.1), `tools/test-*.lua` the offline tests
-(`lua tools/test-talents.lua` and others). The route database is generated separately and ships only
-in the release archive.
+For developers: `src/` holds the addon code (Lua 5.1) and `tools/test-*.lua` the offline tests.
+The generated route database (`data/`, except `data/Talents.lua`), the input snapshot (`snapshot/`)
+and the converter (`tools/convert.lua`) are not in the repository; the route data ships only in the
+release archive. In a bare clone without generated route data, only `lua tools/test-paths.lua` and
+`lua tools/test-talents.lua` run; `tools/test-engine.lua`, `tools/test-locale.lua`,
+`tools/test-ui.lua` and `tools/test-travel.lua` require the route data.
 
 ---
 
@@ -232,37 +279,51 @@ für Allianz und Horde: wohin du gehst, welche Quests du annimmst und abgibst, w
 sammeln musst und wie du am schnellsten hinkommst. Dazu behält Ultima deine Boni im Blick, warnt vor
 Gefahren und zeigt im Talentfenster, welches Talent als Nächstes dran ist.
 
-Kostenlos, quelloffen (MIT), ohne Werbung, ohne Konto, ohne Datensammlung. In 10 Sprachen.
+Kostenlos. Code unter der MIT-Lizenz, Routendaten unter CC BY-NC-SA 4.0 (nicht kommerziell,
+Weitergabe unter gleichen Bedingungen). Ohne Werbung, ohne Konto, ohne Datensammlung. In 10 Sprachen.
 
 **Das kann Ultima**
 
 - **Routen von 1 bis 60** für alle Startgebiete, dazu Dungeon-, Survival- und Magier-AoE-Routen.
   Ultima wählt die passende Route, erkennt Erledigtes (Quests, Zauber, Gegenstände, Berufe) und geht
   von selbst weiter. Was noch nicht geht, wird zurückgestellt statt die Route zu blockieren.
-- **Fenster:** Route, Fortschritt, XP-Balken, Bonus-Kacheln, aktueller Schritt mit allen Handlungen,
-  Hinweise (auch "oben"/"unten" bei Stockwerken), Vorschau auf den nächsten Schritt, Knöpfe für
-  Quest-Gegenstand und Ziel.
+- **Fenster:** ein Ziel auf einmal (auf Reisen die aktuelle Etappe groß, die übrigen darunter),
+  Nebenbei-Ziele unter "Unterwegs", Route, Fortschritt, XP-Balken (nach zwei Minuten auch XP/h und
+  Restzeit über 15 Minuten), Bonus-Kacheln, Hinweise (auf zwei Zeilen gekürzt, voll im Tooltip),
+  Vorschau auf den nächsten Schritt, Knöpfe für Quest-Gegenstand und Ziel. Acht Knöpfe in der Leiste:
+  Zurück, Überspringen, Pausieren, Route, Dungeon (`/ultima dungeon`), Zone (`/ultima travel [Zone]`
+  bzw. Reise-Fenster), Optionen, Einklappen. Ein- und Ausblenden im Kampf wird nach dem Kampf
+  ausgeführt.
 - **Pfeil** mit Entfernung und Ankunftszeit, Markierungen auf Welt- und Minikarte, Leichenlauf.
-- **Reiseplaner:** vergleicht Laufen mit Flug und Ruhestein, nutzt nur bekannte Flugpunkte.
+- **Reiseplaner:** vergleicht Laufen (Etappe für Etappe über Zonengrenzen) mit Flug, Boot, Zeppelin
+  und Ruhestein, nutzt nur bekannte Flugpunkte.
 - **Boni:** Erholt, Satt (Essen aus der Tasche per Klick, in jeder Client-Sprache erkannt),
   Schlafsack und Lager; Meldung, wenn ein Bonus ausläuft.
 - **Warnungen** vor zu starken Gegnern und hohen Gruppenmitgliedern, Markierungen auf Namensplaketten.
 - **Automatik** (alles einzeln abschaltbar, Umschalt hält sie an): Quests der Route annehmen und
   abgeben (wählt nie eine Belohnung für dich), beim Lehrer die verlangten Zauber kaufen, beim
-  Flugmeister das Ziel wählen. Schritte wie "Kochen auf 10" entfallen, wenn dein Beruf schon höher ist.
+  Flugmeister das Ziel wählen, sofort plündern. Erledigte Quest-Gegenstände werden im Taschen-Tooltip
+  markiert und per Knopf an der Bank eingelagert (nichts wird verkauft oder gelöscht). Schritte wie
+  "Kochen auf 10" entfallen, wenn dein Beruf schon höher ist.
 - **Leveling-Talente** im Talentfenster: Zielrang unter jedem Talent (grün/gelb/rot), Leuchten auf dem
   nächsten Punkt, Karte mit Build-Wahl und den nächsten fünf Talenten, Hinweis bei Neuverteilung,
   Erinnerung im Chat. Ultima verteilt nie selbst Punkte.
-- **Optionen** auf acht Seiten, automatische Skalierung nach Auflösung.
-- **Sprachen:** Oberfläche folgt dem Client, Routen-Texte und NPC-Namen in der Client-Sprache.
+- **Optionen** auf sechs Seiten (Allgemein mit Sprache und Willkommensfenster, Route, Automatik mit
+  Reiseplaner und erledigten Quest-Gegenständen, Warnungen mit Bonus-Kacheln und Namensplaketten,
+  Pfeil und Karte, Talente mit Berufen), automatische Skalierung nach Auflösung.
+- **Sprachen:** Oberfläche in 10 Sprachen (folgt dem Client). Routentexte und NPC-Namen: Englisch
+  eingebaut; Deutsch, Französisch, Spanisch und vereinfachtes Chinesisch mit beiden; Portugiesisch
+  ohne NPC-Namen; Koreanisch, Russisch und traditionelles Chinesisch ohne Routentexte; Italienisch
+  ohne eigenes Sprachpaket. Unübersetztes bleibt Englisch.
 
 **Installation:** [`UltimaLevelingXP.zip`](https://github.com/Blackwellcode/ultima-leveling-xp/releases/latest/download/UltimaLevelingXP.zip)
 herunterladen (neueste Version; nicht das "Source code"-Archiv), nach `World of Warcraft\_forever_\Interface\AddOns` entpacken, alle Ordner
-behalten. Bedienung über `/ultima`, Optionen über `/ultima optionen` oder Rechtsklick auf das
-Minimap-Symbol. Fehler und falsche Routen-Schritte bitte über die
+behalten. Bedienung über `/ultima` (auch `/ulx`), Befehlsliste über `/ultima help`, Optionen über
+`/ultima optionen` oder Rechtsklick auf das Minimap-Symbol (Mittelklick: zuletzt genutztes Route-,
+Dungeon- oder Reise-Fenster; Umschalt-Klick: Pfeil). Fehler und falsche Routen-Schritte bitte über die
 [Formulare](https://github.com/Blackwellcode/ultima-leveling-xp/issues/new/choose) melden, mit Fehlertext
 und der Ausgabe von `/ultima debug`.
 
 **Unterstützen:** Ultima ist und bleibt kostenlos, alle Funktionen für alle. Wenn es dir beim Leveln Zeit
 spart, freue ich mich über einen Kaffee: [buymeacoffee.com/blackwellcode](https://buymeacoffee.com/blackwellcode).
-Ein ⭐ auf GitHub hilft anderen Spielern, das Addon zu finden.
+Ein Stern auf GitHub hilft anderen Spielern, das Addon zu finden.

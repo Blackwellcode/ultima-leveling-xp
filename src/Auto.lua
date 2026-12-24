@@ -194,6 +194,8 @@ ns.On("READY", function()
             Log(event, "aus (Einstellung)")
         elseif IsShiftKeyDown() then
             Log(event, "pausiert (Umschalt)")
+        elseif ns.Paused() then
+            Log(event, "pausiert (Knopf)")
         else
             ns.Guard("Auto " .. event, handler)
         end

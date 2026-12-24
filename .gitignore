@@ -10,3 +10,6 @@ prototype/
 # Geheimnisse (Claude-Setup 2026-11-17)
 .env*
 !.env.example
+# eingefrorene Datenquellen (tools/snapshot.sh), fremde Daten, nicht im Repo
+snapshot/
+snapshot.new/

@@ -44,7 +44,7 @@ GetPhysicalScreenSize = function() return 3440, 1440 end
 UIParent = P("UIParent"); GameTooltip = P("GT"); GameTooltip_Hide = function() end
 STANDARD_TEXT_FONT = "f"; SlashCmdList = {}
 local timers = {}
-C_Timer = { After = function(delay, fn) timers[#timers + 1] = { delay = delay, fn = fn } end, NewTicker = function() end }
+C_Timer = { After = function(delay, fn) timers[#timers + 1] = { delay = delay, fn = fn } end, NewTicker = function() return { Cancel = function() end } end }
 local function Run() local n = 0 while #timers > 0 and n < 100 do n = n + 1; table.remove(timers, 1).fn() end end
 local out = {}; print = function(s) out[#out + 1] = tostring(s) end
 UnitRace = function() return "Human", "Human" end; UnitClass = function() return "Paladin", "PALADIN" end
@@ -101,7 +101,7 @@ assert(loadfile("data/Flights.lua"))()
 local ns = {}
 for _, f in ipairs({ "Core.lua", "Locale/Locale.lua", "Locale/enUS.lua", "Locale/deDE.lua", "Locale/frFR.lua", "Theme.lua", "Kit.lua", "Settings.lua", "Engine/Conditions.lua", "Engine/State.lua", "Engine/Progress.lua",
     "Engine/Text.lua", "Engine/Runner.lua", "Engine/Travel.lua", "Engine/Paths.lua", "Engine/Zones.lua", "Engine/Talents.lua", "Data/Extra.lua", "Live.lua",
-    "Auto.lua", "Loot.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Navi.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
+    "Auto.lua", "Loot.lua", "QuestItems.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Navi.lua", "UI/Where.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
     "UI/Minimap.lua", "UI/Plates.lua", "UI/Talents.lua", "UI/Options.lua", "UI/Welcome.lua", "Slash.lua" }) do
   assert(loadfile("src/" .. f))("UltimaLevelingXP", ns)
 end
@@ -186,6 +186,16 @@ local p = UltimaPanel
 check("Kopf: Routenname", p.title._text == "13-15 Westfall", tostring(p.title._text))
 check("Kopf: Schrittanzeige", type(p.sub._text) == "string" and p.sub._text:find("Schritt") ~= nil, tostring(p.sub._text))
 check("XP-Zeile mit fehlenden XP", p.xpLeft._text and p.xpLeft._text:find("noch 380 XP") ~= nil, tostring(p.xpLeft._text))
+-- mit gemessener Rate (State.lua XPRate): Prozent, XP/h und Restzeit statt fehlender XP
+do
+  local rate = ns.XPRate.Rate
+  ns.XPRate.Rate = function() return 6000, 600 end
+  ns.Update()
+  check("XP-Zeile mit Rate: Prozent, XP/h, Restzeit", p.xpLeft._text == "62 %, 6.0 k XP/h · 10 min", tostring(p.xpLeft._text))
+  ns.XPRate.Rate = rate
+  ns.Update()
+  check("XP-Zeile ohne Messung zurück bei fehlenden XP", p.xpLeft._text:find("noch 380 XP") ~= nil, tostring(p.xpLeft._text))
+end
 check("Erholt 30 %", p.xpRight._text == "Erholt 30 %")
 check("Hero-Karte JETZT sichtbar", p.hero._shown)
 local shownRows = 0
@@ -213,6 +223,73 @@ SlashCmdList.ULTIMALEVELING("debug")
 local debugDiagnosis = table.concat(out, " | ", statusStart + 1)
 check("/ultima debug zeigt Flugziel-Diagnose", debugDiagnosis:find("flightTarget:", 1, true) ~= nil)
 ns.emptyFlightTargetDiagnosis = priorFlightDiagnosis
+
+-- /ultima help: eine Zeile je Befehl, alle Befehle und der Alias /ulx
+local outBefore = #out
+SlashCmdList.ULTIMALEVELING("help")
+local helpText = table.concat(out, " | ", outBefore + 1)
+-- die Hilfe nennt die englischen Befehle (die deutschen bleiben als Alias gültig)
+for _, cmd in ipairs({ "travel", "welcome", "dungeon", "arrow", "routes", "auto", "border", "hints",
+    "options", "quests", "language", "talents", "reset", "trails", "debug", "status", "help" }) do
+    check("/ultima help nennt den Befehl " .. cmd, helpText:find(cmd, 1, true) ~= nil, cmd)
+end
+check("/ultima help nennt den Alias /ulx", helpText:find("/ulx", 1, true) ~= nil)
+-- Unbekannter Befehl verweist auf /ultima help
+outBefore = #out
+SlashCmdList.ULTIMALEVELING("gibtesnicht")
+local unknownText = table.concat(out, " | ", outBefore + 1)
+check("Unbekannter Befehl verweist auf /ultima help", unknownText:find("/ultima help", 1, true) ~= nil,
+    unknownText)
+check("/ultima help: Kopfzeile plus 17 Befehlszeilen", #out - outBefore >= 0 and (function()
+  local n, start = 0, #out
+  SlashCmdList.ULTIMALEVELING("help")
+  for i = start + 1, #out do if out[i]:find("  /ultima ", 1, true) then n = n + 1 end end
+  return n == 17
+end)())
+
+-- Leerer Zustand nennt den Grund (Routen-Daten fehlen, Questdaten laden, sonst Routen-Knopf)
+do
+  local view, routeError, ready = ns.view, ns.routeError, ns.questsReady
+  ns.view = {}
+  ns.routeError = "DISABLED"
+  ns.Fire("ROUTE_ERROR")
+  check("Leer: Routen-Daten nicht geladen mit Grund", p.title._text == "Keine Route"
+    and p.sub._text == "Routen-Daten nicht geladen: DISABLED", tostring(p.title._text) .. " / " .. tostring(p.sub._text))
+  ns.routeError = nil
+  ns.questsReady = false
+  ns.Fire("ROUTE_ERROR")
+  check("Leer: Questdaten laden noch", p.sub._text == "Questdaten werden geladen ...", tostring(p.sub._text))
+  ns.questsReady = true
+  ns.Fire("ROUTE_ERROR")
+  check("Leer: Hinweis auf den Routen-Knopf", p.sub._text ~= "Questdaten werden geladen ..."
+    and not p.sub._text:find("Routen-Daten", 1, true), tostring(p.sub._text))
+  ns.view, ns.routeError, ns.questsReady = view, routeError, ready
+  ns.Update()
+end
+
+-- Fenster ein/aus im Kampf: vorgemerkt, nach dem Kampf ausgeführt, zweiter Druck hebt auf
+do
+  local shown = p:IsShown()
+  InCombatLockdown = function() return true end
+  local o = #out
+  ns.TogglePanel()
+  check("Kampf: Fenster bleibt, Wechsel vorgemerkt", p:IsShown() == shown and p.toggleAfterCombat == true
+    and (out[o + 1] or ""):find("nach dem Kampf", 1, true) ~= nil, tostring(out[o + 1]))
+  ns.TogglePanel()
+  check("Kampf: zweiter Druck hebt den Wechsel auf", p.toggleAfterCombat == false
+    and (out[o + 2] or ""):find("abgebrochen", 1, true) ~= nil, tostring(out[o + 2]))
+  InCombatLockdown = function() return false end
+  fire("PLAYER_REGEN_ENABLED")
+  check("Nach dem Kampf ohne Vormerkung: nichts geändert", p:IsShown() == shown)
+  InCombatLockdown = function() return true end
+  fire("PLAYER_REGEN_DISABLED")
+  ns.TogglePanel()
+  InCombatLockdown = function() return false end
+  fire("PLAYER_REGEN_ENABLED")
+  check("Nach dem Kampf: vorgemerkter Wechsel ausgeführt", p:IsShown() == not shown and not p.toggleAfterCombat)
+  ns.TogglePanel()
+  check("Außerhalb des Kampfes: sofort zurück", p:IsShown() == shown)
+end
 ns.Runner.Skip(before); ns.Update()
 check("Ueberspringen geht zum naechsten Schritt", ns.view.main and ns.view.main > before, before .. " -> " .. tostring(ns.view.main))
 ns.Runner.Back(ns.view); ns.Update()
@@ -478,6 +555,11 @@ check("Automatik: Belohnung mit Auswahl wählt Ultima nicht", #did == 0, table.c
 did = {}; choices = 0; IsShiftKeyDown = function() return true end; fire("QUEST_DETAIL")
 check("Automatik: Umschalt setzt aus", #did == 0)
 IsShiftKeyDown = function() return false end
+did = {}; questId = 4763; ns.cdb.paused = true; fire("QUEST_DETAIL")
+check("Automatik: Pause-Knopf setzt aus", #did == 0, table.concat(did, ", "))
+ns.cdb.paused = false; did = {}; fire("QUEST_DETAIL")
+check("Automatik: nach Fortsetzen nimmt Ultima wieder an", did[1] == "AcceptQuest 4763", table.concat(did, ", "))
+questId = 4762
 did = {}; ns.db.autoQuest = false; fire("QUEST_COMPLETE")
 check("Automatik: abschaltbar", #did == 0)
 ns.db.autoQuest = true
@@ -632,6 +714,27 @@ ns.cdb.pointer = {}
 ns.Update()
 check("Zeichnen ruft keine geschuetzte Fenster-Methode auf", #blocked == 0, table.concat(blocked, ", "))
 check("Huelle waechst mit dem Inhalt", UltimaPanel.body and (UltimaPanel.body._h or 0) > 190, tostring(UltimaPanel.body and UltimaPanel.body._h))
+-- Bank-Zeile (Bericht 2026-12-06): "Bank" in die Verb-Spalte, auch mit chinesischem Doppelpunkt
+do
+  local v, o = ns.PanelSplitVerb("Bank: einlagern Silk Cloth")
+  check("Bank-Zeile: Verb Bank, Rest als Text", v == "Bank" and o == "einlagern Silk Cloth", tostring(v) .. " / " .. tostring(o))
+  local had = rawget(ns.L, "Bank: deposit %s")
+  rawset(ns.L, "Bank: deposit %s", "银行：存入 %s")
+  v, o = ns.PanelSplitVerb("银行：存入 Silk Cloth")
+  check("Bank-Zeile: breiter Doppelpunkt (zhCN)", v == "银行" and o == "存入 Silk Cloth", tostring(v) .. " / " .. tostring(o))
+  rawset(ns.L, "Bank: deposit %s", had)
+end
+-- Trim und PanelSplitVerb mit mehrbyteigen Zeichen am Textende ("朚"): nicht zerlegen
+do
+  local v, o = ns.PanelSplitVerb("Bank: einlagern 朚")
+  check("PanelSplitVerb: auf 朚 endend unbeschaedigt", v == "Bank" and o == "einlagern 朚",
+    tostring(v) .. " / " .. tostring(o))
+  check("Trim: auf 朚 endend unbeschaedigt", ns.Trim("Reiseerinnerung 朚") == "Reiseerinnerung 朚",
+    tostring(ns.Trim("Reiseerinnerung 朚")))
+  check("Trim: 朚 gefolgt von Doppelpunkten und Leerzeichen",
+    ns.Trim("Reiseerinnerung 朚：   :  ") == "Reiseerinnerung 朚",
+    tostring(ns.Trim("Reiseerinnerung 朚：   :  ")))
+end
 -- Am Ziel, NPC fehlt (Eskorte Therylune, 2026-11-10): Hinweis statt ratlosem "Am Ziel"
 for _, m in ipairs({ "SetHeight", "SetWidth", "SetSize", "SetPoint", "ClearAllPoints", "Show", "Hide", "SetShown", "SetScale" }) do UltimaPanel[m] = nil end
 C_QuestLog.IsOnQuest = function(q) return q == 4762 or q == 4740 end
@@ -911,6 +1014,14 @@ do
   local noCont = true
   for _, c in ipairs(REAL_WALK) do if c[1] == 1414 or c[4] == 1414 or c[1] == 1415 or c[4] == 1415 then noCont = false end end
   check("Fußweg: keine Kontinentkarten in den Übergängen", noCont)
+  -- Dun Morogh -> Sumpfland gibt es nur per Sprung-/Todestrick über die Berge, keinen Weg
+  local noTrick = true
+  for _, c in ipairs(REAL_WALK) do
+    if (c[1] == 1426 and c[4] == 1437) or (c[1] == 1437 and c[4] == 1426) then noTrick = false end
+  end
+  check("Fußweg: kein Übergang Dun Morogh - Sumpfland (nur Trick über die Berge)", noTrick)
+  -- Brennende Steppe - Rotkammgebirge ist ein echter Weg und bleibt
+  check("Fußweg: echter Übergang Brennende Steppe - Rotkammgebirge bleibt", Links(1428, 1433))
 end
 
 -- Ruhestein schon vorher gebunden (kein HEARTHSTONE_BOUND im Schritt): Wetlands 23-24, "Set your Hearthstone
@@ -1696,6 +1807,13 @@ check("Optionen: jede Einstellung hat eine Vorgabe", #noDefault == 0, #noDefault
 UISpecialFrames = {}
 ns.ToggleOptions()
 check("Optionen: Fenster oeffnet", UltimaOptions ~= nil and UltimaOptions._shown == true)
+do -- Seiten scrollen nicht: jede muss in ihre Höhe passen
+  local over = {}
+  for key, page in pairs(UltimaOptions.pages or {}) do
+    if not (page.used and page.limit) or page.used > page.limit then over[#over + 1] = key .. " " .. tostring(page.used) .. "/" .. tostring(page.limit) end
+  end
+  check("Optionen: jede Seite passt ohne Scrollen", UltimaOptions.pages ~= nil and #over == 0, table.concat(over, ", "))
+end
 ns.ToggleOptions()
 check("Optionen: Fenster schliesst", UltimaOptions._shown == false)
 -- Kacheln ausblendbar
@@ -2168,29 +2286,122 @@ do
   C_QuestLog.IsOnQuest, C_QuestLog.IsQuestFlaggedCompleted = onQuest, flagged
 end
 
--- Knopfleiste: neun Knöpfe aus ns.PANEL_BUTTONS (seit 2026-12-04 mit Navi), jeder tut, was die Willkommens-Seite erklärt
+-- Knopfleiste: acht Knöpfe aus ns.PANEL_BUTTONS (2026-12-06: Pause dazu; Route, Dungeon und Zone wieder je ein Knopf mit
+-- eigenem Fenster, gleicher Aufbau; Pfeil und Hilfe über Optionen, Minimap und Befehl), die Willkommens-Seite
+-- erklärt jeden
 do
   local by = UltimaPanel.buttonByKey or {}
   local n = 0
   for _ in pairs(by) do n = n + 1 end
-  check("Knöpfe: neun Knöpfe im Fenster", n == 9 and #ns.PANEL_BUTTONS == 9, n .. " Knöpfe")
+  check("Knöpfe: acht Knöpfe im Fenster", n == 8 and #ns.PANEL_BUTTONS == 8, n .. " Knöpfe")
+  check("Knöpfe: Route, Dungeon und Zone haben je einen Knopf", by.route ~= nil and by.dungeon ~= nil and by.navi ~= nil
+    and by.where == nil)
   if UltimaRoutePicker then UltimaRoutePicker:Hide() end
-  by.dungeon._OnClick(by.dungeon)
-  check("Knöpfe: Dungeon-Knopf öffnet die Dungeon-Auswahl", UltimaDungeonPicker._shown == true)
-  UltimaDungeonPicker:Hide()
-  by.navi._OnClick(by.navi)
-  check("Knöpfe: Navi-Knopf öffnet das Navi", UltimaNavi and UltimaNavi._shown == true)
+  if UltimaDungeonPicker then UltimaDungeonPicker:Hide() end
   if UltimaNavi then UltimaNavi:Hide() end
-  local shownBefore = ns.db.arrow.shown
-  by.arrow._OnClick(by.arrow)
-  check("Knöpfe: Pfeil-Knopf schaltet den Pfeil", ns.db.arrow.shown == not shownBefore)
-  by.arrow._OnClick(by.arrow)
+  ns.db.window.whereTab = nil
+  by.route._OnClick(by.route)
+  local picker = UltimaRoutePicker
+  check("Routenwahl: Knopf öffnet ein Fenster mit Titel", picker and picker._shown == true
+    and picker.title and picker.title._text == ns.L["Choose route"], picker and picker.title and tostring(picker.title._text))
+  check("Ziel-Fenster: keine schwebende Reiterleiste mehr", UltimaWhereTabs == nil)
+  local section = picker.sections and picker.sections[1]
+  check("Routenwahl: Routen unter eigener Überschrift", section ~= nil and section.label._shown == true
+    and section.label._text == ns.F("Available at level %d", ns.State.Player().level), section and tostring(section.label._text))
+  local currentRow
+  for _, b in ipairs(picker.buttons) do if b._shown and b.isCurrent then currentRow = b end end
+  check("Routenwahl: laufende Route mit Glutmarke", currentRow == nil or currentRow.ember._shown == true)
+  by.dungeon._OnClick(by.dungeon)
+  check("Dungeon-Knopf: öffnet die Dungeon-Vorbereitung und schließt die Routenwahl",
+    UltimaDungeonPicker._shown == true and picker._shown == false)
+  by.navi._OnClick(by.navi)
+  check("Zonen-Knopf: öffnet das Navi und schließt die Dungeon-Vorbereitung",
+    UltimaNavi and UltimaNavi._shown == true and UltimaDungeonPicker._shown == false)
+  -- Klick auf den eigenen Knopf zählt als drinnen: der Knopf schließt selbst, nicht doppelt
+  local savedOver, savedBtn = UltimaNavi.IsMouseOver, by.navi.IsMouseOver
+  UltimaNavi.IsMouseOver = function() return false end
+  by.navi.IsMouseOver = function() return true end
+  fire("GLOBAL_MOUSE_DOWN", "LeftButton")
+  check("Zonen-Knopf: Klick darauf schließt das Navi nicht vorab", UltimaNavi._shown == true)
+  UltimaNavi.IsMouseOver, by.navi.IsMouseOver = savedOver, savedBtn
+  by.navi._OnClick(by.navi)
+  check("Zonen-Knopf: zweiter Klick schließt", UltimaNavi._shown == false)
+  -- Mittelklick auf das Minimap-Symbol: zuletzt benutztes Fenster
+  ns.Where.Toggle()
+  check("Minimap-Mittelklick: öffnet das zuletzt benutzte Fenster", UltimaNavi._shown == true and ns.db.window.whereTab == "zone")
+  -- Routenwahl braucht das Panel: im Kampf bei verstecktem Panel bleibt das offene Fenster stehen
+  local combat = InCombatLockdown
+  UltimaPanel:Hide()
+  InCombatLockdown = function() return true end
+  ns.Where.Open("route")
+  check("Ziel-Fenster: Wechsel, der nicht öffnen kann, schließt nichts", UltimaNavi._shown == true
+    and UltimaRoutePicker._shown ~= true and ns.db.window.whereTab == "zone")
+  InCombatLockdown = combat
+  UltimaPanel:Show()
+  ns.Where.Toggle()
+  check("Minimap-Mittelklick: offen -> schließt", UltimaNavi._shown == false)
+  ns.db.window.whereTab = "gibtsnicht"
+  ns.Where.Toggle()
+  check("Minimap-Mittelklick: unbekannter gemerkter Wert fällt auf Route zurück", UltimaRoutePicker._shown == true
+    and ns.db.window.whereTab == "route")
+  UltimaRoutePicker:Hide()
+  UltimaNavi:Hide()
+  ns.db.window.whereTab = nil
   UltimaWelcome:Hide()
-  by.help._OnClick(by.help)
-  check("Knöpfe: Hilfe-Knopf öffnet die Anleitung", UltimaWelcome._shown == true)
-  check("Knöpfe: Anleitung erklärt jeden Knopf", UltimaWelcome.buttonsPage ~= nil and #UltimaWelcome.buttonsPage.items == 9,
+  ns.ShowWelcome()
+  check("Knöpfe: Anleitung erklärt jeden Knopf", UltimaWelcome.buttonsPage ~= nil and #UltimaWelcome.buttonsPage.items == 8,
     tostring(UltimaWelcome.buttonsPage and #UltimaWelcome.buttonsPage.items))
   UltimaWelcome:Hide()
+  -- Pause-Knopf: pro Figur, keine Automatik, kein Pfeil, keine Schrittzeilen; derselbe Knopf setzt fort
+  local pb = by.pause
+  local glyphs, tips = {}, {}
+  if pb then
+    pb.glyph.SetTexture = function(_, t) glyphs[#glyphs + 1] = t end
+    local setTip = pb.SetTip
+    pb.SetTip = function(self, name, text) tips[#tips + 1] = name; return setTip(self, name, text) end
+  end
+  UltimaPanel:Show()
+  ns.cdb.paused = false
+  ns.Update()
+  local arrowBefore = UltimaArrow._shown
+  if pb then pb._OnClick(pb, "LeftButton") end
+  ns.Update()
+  check("Pause: Knopf setzt die Pause für diese Figur", ns.cdb.paused == true and ns.Paused() == true)
+  do
+    local R = ns.Runner
+    local skip, back, hits = R.Skip, R.Back, 0
+    R.Skip, R.Back = function() hits = hits + 1 end, function() hits = hits + 1 end
+    ns.panel.buttonByKey.skip._OnClick(ns.panel.buttonByKey.skip)
+    ns.panel.buttonByKey.back._OnClick(ns.panel.buttonByKey.back)
+    R.Skip, R.Back = skip, back
+    check("Pause: Überspringen und Zurück wirken nicht", hits == 0, hits .. " Treffer")
+  end
+  check("Pause: Symbol wird zu Fortsetzen", (glyphs[#glyphs] or ""):find("ulx%-glyph%-play$") ~= nil, tostring(glyphs[#glyphs]))
+  check("Pause: Hinweis nennt Fortsetzen", tips[#tips] == ns.L["Resume guide"], tostring(tips[#tips]))
+  check("Pause: Fenster zeigt die Pause-Zeile", UltimaPanel.tip._text == ns.L["Paused. No automation, arrow or map pins until you resume."]
+    and UltimaPanel.tip._shown == true, tostring(UltimaPanel.tip._text))
+  check("Pause: kein Reiseplan", UltimaPanel.travel._shown == false)
+  check("Pause: Pfeil versteckt", UltimaArrow._shown == false, tostring(UltimaArrow._shown))
+  if pb then pb._OnClick(pb, "LeftButton") end
+  ns.Update()
+  check("Pause: derselbe Knopf setzt fort", ns.cdb.paused == false and (glyphs[#glyphs] or ""):find("ulx%-glyph%-pause$") ~= nil
+    and tips[#tips] == ns.L["Pause guide"], tostring(glyphs[#glyphs]))
+  check("Pause: nach Fortsetzen ist der Pfeil wie vorher", UltimaArrow._shown == arrowBefore,
+    tostring(arrowBefore) .. " -> " .. tostring(UltimaArrow._shown))
+  -- Pause im Kampf: der Pfeil (trägt den geschützten Ruhestein-Knopf) wird sofort durchsichtig, nach dem Kampf versteckt
+  local combatNow, alphaSet = InCombatLockdown, nil
+  local setAlpha = UltimaArrow.SetAlpha
+  UltimaArrow.SetAlpha = function(_, a) alphaSet = a end
+  InCombatLockdown = function() return true end
+  if pb then pb._OnClick(pb, "LeftButton") end
+  check("Pause im Kampf: Pfeil sofort unsichtbar", alphaSet == 0, tostring(alphaSet))
+  InCombatLockdown = combatNow
+  ns.ApplyArrow()
+  check("Pause im Kampf: nach dem Kampf versteckt, Deckkraft zurück", UltimaArrow._shown == false and alphaSet == 1,
+    tostring(UltimaArrow._shown) .. " / " .. tostring(alphaSet))
+  if pb then pb._OnClick(pb, "LeftButton") end
+  UltimaArrow.SetAlpha = setAlpha
+  if pb then pb.glyph.SetTexture = nil; pb.SetTip = nil end
 end
 
 -- Dungeon-Auswahl (2026-11-29): Mindestlevel der Quests aus den Daten, Sperre unter dem Mindestlevel, Bilder aus
@@ -2392,12 +2603,22 @@ do
   local function Kinds()
     ns.ToggleRoutePicker()
     local plain, dungeon = 0, 0
+    -- Art aus der Route, die der Klick lädt (Zeilen tragen kein Etikett mehr, 2026-12-06)
+    local rows = {}
     for _, b in ipairs(picker.buttons) do
       local text = b._shown and b.label._text or ""
-      if text:find("^%d+%-%d+ ") then
-        if text:find(ns.L["Dungeon"], 1, true) then dungeon = dungeon + 1 else plain = plain + 1 end
-      end
+      if text:find("^%d+%-%d+ ") then rows[#rows + 1] = b end
     end
+    local load, loaded = ns.Runner.Load, nil
+    ns.Runner.Load = function(id) loaded = id end
+    for _, b in ipairs(rows) do
+      loaded = nil
+      b._OnClick(b, "LeftButton")
+      local r = loaded and ns.Runner.Get(loaded)
+      if r and r.k == "dungeonroute" then dungeon = dungeon + 1 elseif r then plain = plain + 1 end
+      if ns.L["Dungeon"] and (b.label._text or ""):find("  " .. ns.L["Dungeon"], 1, true) then dungeon = -99 end
+    end
+    ns.Runner.Load = load
     picker:Hide()
     return plain, dungeon
   end
@@ -2490,6 +2711,22 @@ do
   for _, si in ipairs(ns.view.with) do if si == 10 then withFlight = true end end
   check("Greifenflug: Hauptschritt Westfall, Flug läuft mit", ns.view.main == 11 and withFlight,
     tostring(ns.view.main) .. ", mit " .. table.concat(ns.view.with, ","))
+  -- Nebenbei-Schritte stehen unter dem Hauptschritt, klein, unter "Unterwegs" (Bericht 2026-12-06, Uldaman:
+  -- Urnen und Kraftsteine standen groß über "Sprich mit Hammertoe Grez", der Pfeil zeigte aber auf Hammertoe)
+  local order, bigWith, lastMain, firstWith = {}, false, 0, nil
+  for i, row in ipairs(UltimaPanel.rows or {}) do
+    if row._shown ~= false and row.kind then
+      order[#order + 1] = row.kind .. (row.big and "*" or "")
+      if row.kind == "with" then
+        firstWith = firstWith or i
+        if row.big then bigWith = true end
+      elseif row.kind == "main" then lastMain = i end
+    end
+  end
+  check("Unterwegs: Hauptschritt vor den Nebenbei-Schritten, keiner davon groß", firstWith ~= nil and lastMain > 0
+    and lastMain < firstWith and not bigWith, table.concat(order, " "))
+  check("Unterwegs: eigene Überschrift über den Nebenbei-Schritten", UltimaPanel.withLabel ~= nil
+    and UltimaPanel.withLabel._shown == true, tostring(UltimaPanel.withLabel and UltimaPanel.withLabel._text))
   -- der Reiseplaner darf im Flug keinen Weg "erst zum Greifenmeister" vorschlagen
   local target = ns.Nav.Target()
   check("Greifenflug: kein Ziel zurück zum Greifenmeister", target == nil,
@@ -2533,7 +2770,113 @@ do
   fire("LOOT_READY", true)
   check("Fast Loot: abschaltbar", #looted == 0)
   ns.db.fastLoot = true
+  ns.cdb.paused = true
+  fire("LOOT_READY", true)
+  check("Fast Loot: in der Pause nichts angefasst", #looted == 0, table.concat(looted, ","))
+  ns.cdb.paused = nil
   GetTime = getTime
+end
+
+-- Erledigte Quest-Items (Wunsch Spieler 2026-12-06: Platz schaffen): nur Quest-Items mit Routenbeleg, deren Quests
+-- alle abgegeben sind; eingelagert wird nur bei offener Bank, verkauft oder gelöscht nie
+do
+  local QI = ns.QuestItems
+  local routes, cont, inst, turned = ns.routes, C_Container, C_Item.GetItemInfoInstant, C_QuestLog.IsQuestFlaggedCompleted
+  ns.routes = { { id = "T:qi", s = {
+    { a = { { "collect", i = 9001, q = 901 }, { "collect", i = 9002, q = 902 }, { "collect", i = 9004, q = 901 } } },
+    { a = { { "use", i = 9003 }, { "collect", i = 9003, q = 903 }, { "collect", i = 9005, q = 901 }, { "collect", i = 9006, q = 901 }, { "collect", i = 9007, q = 901 } } },
+  } } }
+  QI.Reindex()
+  local spell = C_Item.GetItemSpell
+  C_Item.GetItemInfoInstant = function(i) return i, nil, nil, nil, nil, i == 9004 and 0 or 12 end
+  C_Item.GetItemSpell = function(i) if i == 9007 then return "Benutzen", 1 end end
+  C_QuestLog.IsQuestFlaggedCompleted = function(q) return q == 901 or q == 903 end
+  local bag = { [1] = { itemID = 9001, stackCount = 3 }, [2] = { itemID = 9002 }, [3] = { itemID = 9003 }, [4] = { itemID = 9004 },
+    [5] = { itemID = 9005 }, [6] = { itemID = 9006, hasNoValue = true }, [7] = { itemID = 9007 } }
+  local used = {}
+  -- Slot 1 meldet questID 0 (beginnt keine Quest), Slot 5 beginnt die offene Quest 905, 9007 hat einen Benutzen-Effekt
+  C_Container = { GetContainerNumSlots = function(b) return b == 0 and #bag or 0 end,
+    GetContainerItemInfo = function(b, s) return b == 0 and bag[s] or nil end,
+    GetContainerItemQuestInfo = function(b, s)
+      if b == 0 and s == 5 then return { isQuestItem = true, questID = 905 } end
+      if b == 0 and s == 1 then return { isQuestItem = true, questID = 0 } end
+      return {} end,
+    UseContainerItem = function(b, s) used[#used + 1] = s end }
+  local ids = {}
+  for _, it in ipairs(QI.Scan()) do ids[#ids + 1] = it.id end
+  check("Quest-Items: frei nur abgegebene mit Beleg", table.concat(ids, ",") == "9001,9006", table.concat(ids, ","))
+  local enum = Enum
+  Enum = { BankType = { Character = 0, Account = 2 } }
+  local types, full, saved = {}, false, {}
+  -- eingelagert heißt: der Slot ist danach leer; bei voller Bank bleibt alles liegen
+  C_Container.UseContainerItem = function(b, s, _, bankType)
+    used[#used + 1] = s; types[#types + 1] = bankType
+    if not full then saved[s] = bag[s]; bag[s] = {} end
+  end
+  local function restore() for s, v in pairs(saved) do bag[s] = v end saved = {} end
+  check("Quest-Items: ohne offene Bank wird nichts eingelagert", QI.StoreAll() == 0 and #used == 0, #used .. " benutzt")
+  fire("BANKFRAME_OPENED")
+  InCombatLockdown = function() return true end
+  check("Quest-Items: im Kampf wird nichts eingelagert", QI.StoreAll() == 0 and #used == 0, #used .. " benutzt")
+  InCombatLockdown = function() return false end
+  QI.Refresh()
+  local b = QI.Button()
+  check("Quest-Items: Bank-Knopf zeigt die freien Quest-Items", b and b._shown and b.label._text == "Quest-Items einlagern (2)",
+    b and tostring(b.label._text))
+  out = {}
+  local stored = QI.StoreAll()
+  Run()
+  local said = table.concat(out, " | ")
+  check("Quest-Items: nur freie Quest-Items in die Charakterbank, andere bleiben", stored == 4
+    and table.concat(used, ",") == "1,6" and types[1] == 0 and types[2] == 0
+    and said:find("4 erledigte Quest%-Items in die Bank gelegt") and not said:find("voll"), table.concat(used, ",") .. " / " .. said)
+  check("Quest-Items: Knopf bleibt bei offener Bank sichtbar, auch mit 0", b._shown and b.label._text == "Quest-Items einlagern (0)",
+    tostring(b.label._text))
+  restore()
+  full, used, out = true, {}, {}
+  QI.StoreAll()
+  Run()
+  said = table.concat(out, " | ")
+  check("Quest-Items: volle Bank meldet, was in den Taschen blieb", #used == 2 and said:find("Bank ist voll: 4")
+    and not said:find("in die Bank gelegt") and b._shown, said)
+  -- ein Stapel passt nur zum Teil in einen Bankstapel: 2 von 3 gehen weg, 1 bleibt
+  local store = C_Container.UseContainerItem
+  C_Container.UseContainerItem = function(b, s) if s == 1 then bag[1] = { itemID = 9001, stackCount = 1 } end end
+  out = {}
+  QI.StoreAll()
+  Run()
+  said = table.concat(out, " | ")
+  check("Quest-Items: Teilstapel zählt nur den Rest als liegen geblieben", said:find("2 erledigte Quest%-Items in die Bank gelegt")
+    and said:find("Bank ist voll: 2"), said)
+  bag[1] = { itemID = 9001, stackCount = 3 }
+  C_Container.UseContainerItem = store
+  out = {}
+  QI.StoreAll() -- Bank ist offen: Einlagern und Nachzaehl-Timer werden geplant
+  fire("BANKFRAME_CLOSED") -- Bank vor dem Timer geschlossen
+  Run()
+  said = table.concat(out, " | ")
+  check("Quest-Items: Bank vor dem Timer geschlossen -> keine 'Bank ist voll'-Meldung",
+    said:find("Bank ist voll") == nil, said)
+  full = false
+  fire("BANKFRAME_CLOSED")
+  used = {}
+  check("Quest-Items: nach dem Schließen der Bank nichts mehr", QI.StoreAll() == 0 and #used == 0 and not b._shown)
+  local lines = {}
+  local tip = { AddLine = function(_, t) lines[#lines + 1] = t end, Show = function() end }
+  QI.OnBagTip(tip, 0, 1); QI.OnBagTip(tip, 0, 6); QI.OnBagTip(tip, 0, 2); QI.OnBagTip(tip, 0, 5)
+  check("Quest-Items: Tooltip nur bei freien Quest-Items", #lines == 2 and lines[1]:find("nicht mehr gebraucht"),
+    table.concat(lines, " | "))
+  fire("BANKFRAME_OPENED")
+  ns.db.questItems = false
+  lines = {}
+  QI.OnBagTip(tip, 0, 1); QI.Refresh()
+  check("Quest-Items: abschaltbar", #lines == 0 and not b._shown)
+  ns.db.questItems = true
+  fire("BANKFRAME_CLOSED")
+  Enum = enum
+  ns.routes, C_Container, C_Item.GetItemInfoInstant, C_QuestLog.IsQuestFlaggedCompleted = routes, cont, inst, turned
+  C_Item.GetItemSpell = spell
+  QI.Reindex()
 end
 
 -- Dungeon-Vorbereitung endet, sobald alle Quests für den Dungeon im Questlog sind (Vorgabe Spieler
@@ -2758,13 +3101,13 @@ end
 -- Audit 2026-11-17 (Bedienung): Pfeil per Befehl/Minimap geschaltet -> Knopf im Panel zeigt den Zustand;
 -- /ultima reset wirkt sofort und sagt nicht mehr "nach /reload"
 do
-  local button = ns.panel.buttonByKey.arrow
+  -- seit 2026-12-04 ohne Pfeil-Knopf im Panel: Schalten per Befehl/Minimap/Optionen läuft ohne ihn fehlerfrei
   local was = ns.db.arrow.shown
-  ns.ToggleArrow()
-  local afterOne = button.on._shown == ns.db.arrow.shown
-  ns.ToggleArrow()
-  check("Pfeil-Knopf folgt dem Schalter außerhalb des Panels", afterOne and button.on._shown == ns.db.arrow.shown
-    and ns.db.arrow.shown == was, tostring(button.on._shown))
+  local ok1 = pcall(ns.ToggleArrow)
+  local afterOne = ns.db.arrow.shown == not was
+  local ok2 = pcall(ns.ToggleArrow)
+  check("Pfeil-Schalter außerhalb des Panels wirkt ohne Knopf", ok1 and ok2 and afterOne and ns.db.arrow.shown == was
+    and ns.panel.buttonByKey.arrow == nil, tostring(ns.db.arrow.shown))
   local outBefore = #out
   SlashCmdList.ULTIMALEVELING("reset")
   local said = table.concat(out, " | ", outBefore + 1)
@@ -3113,6 +3456,76 @@ do
   SlashCmdList.ULTIMALEVELING("travel gibtesnicht")
   check("Zonen: unbekannte Zone meldet sich", Z.Active() == nil and #out > outUnknown, tostring(out[#out]))
 
+  -- Bericht 2026-12-04 (Reise nach Tanaris zeigte nur „Travelling to Tanaris“): ohne Plan, weil zu Fuß am
+  -- schnellsten, steht trotzdem eine Etappe unter der Zielzeile
+  local planFn = ns.Travel.Plan
+  Z.Start(pick.m)
+  ns.Travel.Plan = function() return nil end
+  ns.Fire("VIEW", ns.view)
+  local tp = ns.panel.travelPlan or {}
+  check("Zonen: Reise ohne Plan zeigt den Weg zu Fuß", #tp == 2 and tostring(tp[2].text):find(pick.name, 1, true) ~= nil
+    and tp[2].text ~= tp[1].text, tostring(tp[2] and tp[2].text))
+  ns.Travel.Plan = planFn
+  Z.Stop()
+
+  -- Schiff Riverglades <-> Tanaris (Steamwheedle Port): beide Richtungen in den Fährdaten, für beide Fraktionen
+  local toRg, toTan
+  for _, t in ipairs(UltimaTravelData) do
+    if t.kind == "boat" and t.m == 1446 and t.dest == 2548 then toRg = t end
+    if t.kind == "boat" and t.m == 2548 and t.dest == 1446 then toTan = t end
+  end
+  check("Fähren: Schiff Tanaris -> Riverglades und zurück, beide Fraktionen",
+    toRg and toTan and toRg.f == "B" and toTan.f == "B" and toTan.w and toTan.ci == 0, tostring(toTan and toTan.f))
+  -- Allianz im Ödland, Ziel Tanaris: über Riverglades und das Schiff (vorher über Menethil und Theramore zu Fuß)
+  local pw, taxi, taxiIds = ns.State.PlayerWorld, ns.cdb.taxi, ns.cdb.taxiIds
+  ns.State.PlayerWorld = function() return -2600, -6700, 0 end
+  ns.Travel.PlayerMap = function() return 1418 end
+  ns.cdb.taxi, ns.cdb.taxiIds = { ["Ironforge, Dun Morogh"] = true, ["Menethil Harbor, Wetlands"] = true,
+    ["Theramore, Dustwallow Marsh"] = true }, {}
+  ns.Travel.knowledge = ns.Travel.knowledge + 1
+  local legs = ns.Travel.Preview(Z.Target(1446)) or {}
+  local viaRg = false
+  for _, leg in ipairs(legs) do
+    if leg.point and leg.point.m == 2548 then viaRg = true end
+  end
+  check("Fähren: aus dem Ödland nach Tanaris über das Schiff in Riverglades", viaRg, tostring(legs[1] and legs[1].text))
+  -- Bericht 2026-12-04: zu Fuß über eine Zonengrenze zeigt der Plan den Übergang als Etappe, der Pfeil zeigt dorthin
+  -- (Schimmernde Ebenen in Tausend Nadeln -> Gadgetzan, Übergang aus den Forever-Routen)
+  -- Testgerüst rechnet ohne Übergangsdaten (Karten-Mock): hier der echte Übergang als fester Weltpunkt
+  local walkData, getMap = UltimaWalkData, C_Map.GetBestMapForUnit
+  UltimaWalkData = { { 1441, -3754.9, -6829.0, 1446, -3728.8, -6937.1, 1 } }
+  ns.Travel.ResetWalk()
+  ns.State.PlayerWorld = function() return -3855.7, -6233.1, 1 end
+  ns.Travel.PlayerMap = function() return 1441 end
+  C_Map.GetBestMapForUnit = function() return 1441 end
+  ns.cdb.taxi, ns.cdb.taxiIds = {}, {}
+  ns.Travel.knowledge = ns.Travel.knowledge + 1
+  local walkLegs = ns.Travel.Preview({ m = 1446, x = -3738.2, y = -7224.9, w = true, ci = 1 }) or {}
+  local cross = walkLegs[1]
+  check("Reise: Fußweg über die Zonengrenze zeigt den Übergang nach Tanaris",
+    #walkLegs == 2 and cross.kind == "goto" and cross.point.m == 1446 and cross.point.w and cross.point.ci == 1
+      and cross.text == ns.F("Go to %s", ns.State.MapName(1446) or "?") and walkLegs[2].kind == "info",
+    tostring(cross and cross.text) .. " / " .. #walkLegs)
+  check("Reise: Pfeil zeigt auf den Übergang, nicht auf das Ziel", cross ~= nil and ns.Travel.ArrowTarget(walkLegs) == cross.point)
+  -- zwei Grenzen (Brachland -> Großer Aufzug -> Tausend Nadeln -> Tanaris): beide Übergänge in Reihenfolge
+  UltimaWalkData[2] = { 1413, -1848.9, -4565.4, 1441, -1835.6, -4602.0, 1 }
+  ns.Travel.ResetWalk()
+  ns.State.PlayerWorld = function() return -1700, -4400, 1 end
+  C_Map.GetBestMapForUnit = function() return 1413 end
+  local two = ns.Travel.Preview({ m = 1446, x = -3738.2, y = -7224.9, w = true, ci = 1 }) or {}
+  check("Reise: zwei Zonengrenzen -> zwei Übergänge in Reihenfolge", #two == 3 and two[1].point and two[1].point.m == 1441
+    and two[2].point and two[2].point.m == 1446 and two[3].kind == "info", tostring(#two))
+  -- in Tanaris angekommen: kein Übergang mehr, kein Plan
+  ns.State.PlayerWorld = function() return -3720, -6900, 1 end
+  ns.Travel.PlayerMap = function() return 1446 end
+  C_Map.GetBestMapForUnit = function() return 1446 end
+  check("Reise: nach dem Übergang kein Plan mehr", ns.Travel.Preview({ m = 1446, x = -3738.2, y = -7224.9, w = true, ci = 1 }) == nil)
+  UltimaWalkData, C_Map.GetBestMapForUnit = walkData, getMap
+  ns.Travel.ResetWalk()
+  ns.State.PlayerWorld, ns.cdb.taxi, ns.cdb.taxiIds = pw, taxi, taxiIds
+  ns.Travel.knowledge = ns.Travel.knowledge + 1
+  ns.Travel.PlayerMap = function() return -1 end
+
   -- Navi (Bericht 2026-12-04, „Kachelmenü, Reise wie ein Navi“): Kacheln je Zone mit Level, Abschnitte nach
   -- deinem Level, Vorschau im Tooltip ohne Eingriff in die Führung, Klick startet, Ziel-Karte mit Beenden
   local withLevel = 0
@@ -3185,6 +3598,20 @@ do
   check("Navi: /ultima travel ohne Zone öffnet das Navi", win._shown == true)
   win:Hide()
   ns.cdb.travelTo, ns.Travel.PlayerMap = tripBefore, playerMap
+end
+
+-- Nav: der Ziel-Ticker (0,25 s) laeuft nur mit Ziel; der Fall-Waechter immer (Laufspur lernt auch ohne Route)
+do
+    local Nav = ns.Nav
+    Nav.SetActive(false)
+    check("Ohne Route: kein Ziel-Ticker", Nav.TargetTickerActive() == false)
+    check("Fall-Waechter laeuft auch ohne Route", type(Nav.watcher and Nav.watcher._OnUpdate) == "function")
+    Nav.SetActive(true)
+    check("Mit Route: Ziel-Ticker laeuft", Nav.TargetTickerActive() == true)
+    Nav.SetActive(true)
+    check("Doppeltes Aktivieren: weiter genau ein Ticker", Nav.TargetTickerActive() == true)
+    Nav.SetActive(false)
+    check("Route entfernt: Ziel-Ticker weg", Nav.TargetTickerActive() == false)
 end
 
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))

@@ -247,7 +247,7 @@ local function Build()
     arrow.time:SetJustifyH("CENTER")
     BuildHearth()
     arrow:SetScript("OnUpdate", function(self, elapsed) ns.Guard("Arrow", Update, self, elapsed) end)
-    arrow:SetShown(ns.db.arrow.shown)
+    arrow:SetShown(ns.db.arrow.shown and not ns.Paused())
 end
 
 ns.On("READY", Build)
@@ -270,12 +270,15 @@ function ns.ApplyArrow(resetPosition)
     if InCombatLockdown() then
         pendingApply = true
         pendingReset = pendingReset or (resetPosition and true or false)
+        -- Pause im Kampf: Show/Hide wartet, durchsichtig geht sofort
+        if ns.Paused() then arrow:SetAlpha(0) end
         return
     end
     resetPosition = resetPosition or pendingReset
     pendingApply, pendingReset = false, false
     arrow:SetScale(db.arrow.scale * (db.window.autoScale and db.window.scale or 1))
-    arrow:SetShown(db.arrow.shown)
+    arrow:SetAlpha(1)
+    arrow:SetShown(db.arrow.shown and not ns.Paused())
     if resetPosition then
         arrow:ClearAllPoints()
         arrow:SetPoint("TOP", UIParent, "TOP", 0, -140)

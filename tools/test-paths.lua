@@ -220,6 +220,22 @@ local shore = Paths.CutLoops({ { x = 0, y = 0 }, { x = 0, y = 15 }, { x = 300, y
 check("Schleife: Ufer 15 Yards neben dem Start (Weg führt nach vorn) bleibt", #shore == 4, #shore .. " Punkte")
 
 -------------------------------------------------------------------------------
+-- 5e. Lücke im Netz (Bericht 2026-12-04, Menethil -> Dun Algaz): zwei Laufwege, dazwischen 400 Yards ohne Route.
+-- Statt Luftlinie ohne Wegpunkte: Netzweg bis zur Lücke, gerades Stück, Netzweg bis zum Ziel.
+-------------------------------------------------------------------------------
+Build({ Route(Join(Line(0, 0, 500, 300, 40))), Route(Join(Line(900, 300, 1400, 0, 40))) })
+points, length = Paths.Find(1, 0, 0, 1400, 0)
+check("Lücke im Netz: Weg mit Wegpunkten statt Luftlinie", points ~= nil, length and ("Weg " .. math.floor(length)) or "Luftlinie")
+local north = 0
+for _, p in ipairs(points or {}) do if p.y > 150 then north = north + 1 end end
+check("Lücke im Netz: Weg folgt den bekannten Laufwegen (Bogen nach Norden)", north > 10, north .. " Punkte im Norden")
+check("Lücke im Netz: Punkte zusammen etwa so lang wie der Weg", points and math.abs(Length(points, 0, 0) - length) < 40,
+    points and ("Punkte " .. math.floor(Length(points, 0, 0))) or nil)
+-- Lücke breiter als die Brücke (über 600 Yards): keine Brücke, Luftlinie
+Build({ Route(Join(Line(0, 0, 300, 300, 40))), Route(Join(Line(1100, 300, 1400, 0, 40))) })
+check("Lücke über 600 Yards: Luftlinie", Paths.Find(1, 0, 0, 1400, 0) == nil)
+
+-------------------------------------------------------------------------------
 -- 6. Kein Netz in der Nähe, anderer Kontinent, Netz nicht fertig
 -------------------------------------------------------------------------------
 Build({ Route(Line(0, 0, 400, 0, 40)) })

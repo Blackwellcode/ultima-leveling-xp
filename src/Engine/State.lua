@@ -436,3 +436,69 @@ function S.Aura(id, unit, duration, stacks)
     S._auraCache[key] = { t = now, v = result }
     return result
 end
+
+-------------------------------------------------------------------------------
+-- XP pro Stunde und Restzeit bis zum Levelaufstieg.
+--   now wird injiziert (im Spiel GetTime, in Tests eine Uhrzeit).
+--   Genutzt über PLAYER_XP_UPDATE / PLAYER_LEVEL_UP, gleitendes Fenster 15 Min.
+--   Beim Levelwechsel zählt UnitXPMax vor dem Wechsel, sodass die Rate über
+--   die Levelgrenze hinweg stimmt. Unter 2 Min Messzeit oder kein Fortschritt
+--   liefert nil (das Panel zeigt stattdessen den Platzhalter "–").
+-------------------------------------------------------------------------------
+local XPRate = {}
+ns.XPRate = XPRate
+
+local WINDOW = 15 * 60        -- Sekunden: gleitendes Messfenster
+local MIN_ELAPSED = 2 * 60    -- Sekunden: darunter gibt es keine Rate
+
+local base, lastLevel, lastMax = 0, nil, 0 -- kumulierte Max-XP abgeschlossener Level, letztes Level, dessen Max-XP
+local samples = {}            -- { t = Zeitpunkt, x = kumulierte XP }, aufsteigend nach t
+
+function XPRate.Reset()
+    base, lastLevel, lastMax = 0, nil, 0
+    samples = {}
+end
+
+-- Neuer XP-Stand (PLAYER_XP_UPDATE) oder Levelaufstieg (PLAYER_LEVEL_UP).
+function XPRate.Update(now, xp, xpMax, level)
+    xp, xpMax, level = xp or 0, xpMax or 0, level or 0
+    if lastLevel == nil then
+        lastLevel, lastMax = level, xpMax
+    elseif level ~= lastLevel then
+        -- Levelwechsel: die Max-XP des abgeschlossenen Levels als Meilenstein verrechnen,
+        -- dann beginnt das neue Level bei Null.
+        base = base + lastMax
+        lastLevel, lastMax = level, xpMax
+    end
+    samples[#samples + 1] = { t = now, x = base + xp }
+    -- Proben, die außerhalb des 15-Minuten-Fensters liegen, verwerfen
+    while #samples > 0 and samples[1].t < now - WINDOW do
+        table.remove(samples, 1)
+    end
+end
+
+-- Liefert Rate (XP/h) und die verbleibenden Sekunden oder nil, nil.
+function XPRate.Rate(now, xp, xpMax)
+    xp, xpMax = xp or 0, xpMax or 0
+    if xpMax <= 0 or xp >= xpMax then return nil, nil end
+    -- Älteste Probe im Fenster (zur Abfragezeit, nicht nur beim letzten Update: ohne neue XP altert sie heraus)
+    local oldest
+    for _, sm in ipairs(samples) do
+        if sm.t >= now - WINDOW then oldest = sm break end
+    end
+    if not oldest then return nil, nil end
+    local elapsed = now - oldest.t
+    if elapsed < MIN_ELAPSED then return nil, nil end
+    local gained = (base + xp) - oldest.x
+    if gained <= 0 then return nil, nil end
+    local rate = gained / elapsed * 3600
+    local remaining = (xpMax - xp) / rate * 3600
+    return rate, remaining
+end
+
+function XPRate.Text(rate)
+    if rate >= 1000 then
+        return ns.F("%s k XP/h", (("%.1f"):format(rate / 1000)))
+    end
+    return ns.F("%d XP/h", math.floor(rate))
+end

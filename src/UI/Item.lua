@@ -61,6 +61,6 @@ end
 
 ns.On("READY", Build)
 ns.On("VIEW", function(view)
-    wantedItem = ns.db.buttons.item and StepItem(view) or nil
+    wantedItem = ns.db.buttons.item and not ns.Paused() and StepItem(view) or nil
     ns.Guard("Item", Apply)
 end)

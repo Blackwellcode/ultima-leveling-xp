@@ -1,5 +1,44 @@
 # Changelog
 
+## 2.9.0 (2026-12-24)
+
+- Starting a route with a character already partway through it now picks up where your quest log and finished
+  quests say you are, instead of at the first step. This also
+  applies to "Automatic for your level" and the dungeon route switch.
+- Route, dungeon and zone travel each open matching windows beside the guide (title, one-line explanation,
+  sections), with your current route marked. The toolbar now has eight buttons (back, skip, pause, route,
+  dungeon, zone, options, fold); middle-click on the minimap button opens the last of these three windows you
+  used, Shift-click or `/ultima arrow` toggles the arrow, and the welcome guide is in the options.
+- Pause button: stops automation, the arrow, map pins and the step list for this character until you resume;
+  your progress still counts. The same button resumes.
+- Finished quest items: bag tooltips mark quest items whose quests are turned in, and while the bank is open
+  a button above the Ultima window stores only those in your character bank. Other items are never touched,
+  and nothing is sold or destroyed (option under Automation).
+- Bank steps now name the items to deposit or withdraw instead of only saying "the following items". Deposit
+  steps list only the items you carry (when you hold any), and page series read as one entry (e.g.
+  "Green Hills of Stranglethorn - Page 1, 4, 6").
+- Walking across zone borders now shows a "Go to <zone>" leg for every crossing (the arrow points to the
+  crossing instead of straight at the destination) and a "Continue to your destination" leg when walking to a
+  zone. Climbing and jump shortcuts (e.g. Menethil Harbor towards Dun Morogh) are no longer used as crossings.
+- Travel to Tanaris now uses the boat between Riverglades and Steamwheedle Port (both directions, both
+  factions).
+- Walking directions bridge short gaps between known paths, giving you a followable line of waypoints instead
+  of a single straight arrow.
+- Cleaner panel: while travelling, it shows the current leg in large type with distance and time, the remaining
+  legs below it, and no second "now" block; your route continues after you arrive. Repeated lines are removed,
+  long route hints are cut to two lines with the full text on hover, and the accent colour marks only your
+  current target while quest, NPC and item names share one highlight.
+- Objectives you finish along the way now appear below the current step under "Along the way" instead of on
+  top of it.
+- Back button now works at the start of a route (returns to the last step of the route before) and also stops
+  at bank, vendor and trainer steps so you can reread them.
+- The XP line shows your XP per hour and time to the next level once two minutes of play have been measured.
+- An empty window now says why (route data not loaded, quest data still loading, or no route chosen yet).
+  Showing or hiding the window in combat now runs as soon as combat ends (press again to cancel), and the
+  arrow's target check runs only while you follow a route.
+- Options are regrouped into six pages (language and the welcome window under General, nameplates under
+  Warnings, professions under Talents). `/ultima help` lists every command.
+
 ## 2.8.0 (2026-12-04)
 
 - New navigation window: the new toolbar button, "Travel to a zone" in the route list or `/ultima travel` opens a

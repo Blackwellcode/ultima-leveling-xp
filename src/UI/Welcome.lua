@@ -140,7 +140,7 @@ end
 -------------------------------------------------------------------------------
 -- Seiten
 -------------------------------------------------------------------------------
-local GLYPHS = { "left", "right", "list", "settings", "minus" }
+local GLYPHS = { "left", "right", "pause", "list", "dungeon", "goto", "settings", "minus" }
 
 -- Rechteck in Token-Farbe (Skizze des Fensters: Balken stehen für Text, kein echter Text in Kleinstgröße)
 local function Bar(parent, x, y, w, h, color, alpha)
@@ -207,7 +207,7 @@ local function Sketch(page, y0)
         local g = s:CreateTexture(nil, "ARTWORK")
         g:SetTexture(ns.TEX .. "ulx-glyph-" .. glyph)
         g:SetSize(10, 10)
-        g:SetPoint("BOTTOMRIGHT", -8 - (5 - i) * 16, 10)
+        g:SetPoint("BOTTOMRIGHT", -8 - (#GLYPHS - i) * 16, 10)
         Paint(g, C.text2)
     end
     -- Pfeil-Scheibe neben dem Fenster

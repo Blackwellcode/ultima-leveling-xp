@@ -66,8 +66,11 @@ local function LoadRoutes()
     local loaded, reason = C_AddOns.LoadAddOn(name)
     if not loaded then
         print(ns.WARN .. ns.F("Route data %s not loaded: %s", name, tostring(reason)))
+        ns.routeError = tostring(reason)
+        ns.Fire("ROUTE_ERROR")
         return false
     end
+    ns.routeError = nil
     ns.routes = UltimaRouteData or {}
     UltimaRouteData = nil
     ns.chainData = UltimaChainData or {}

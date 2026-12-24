@@ -754,7 +754,9 @@ function R.HasTurnin(route, q, player)
     return nil
 end
 
-function R.Load(id)
+-- entry: nur bei der ersten Routenwahl einer Figur oder einer Handwahl (Liste, "Automatisch"), nie beim Weiterschalten
+-- (Folge-Routen wiederholen Quests der Vorgänger-Route, ein Sprung übersprang sonst offene Schritte)
+function R.Load(id, entry)
     local route = R.Get(id)
     if not route then return false end
     local old = ns.cdb.route
@@ -776,7 +778,50 @@ function R.Load(id)
     ns.cdb.route = id
     -- eine eigentliche Route von Hand gewählt: ein gemerkter Rückweg aus einer Zusatz-Route ist hinfällig
     if not R.BONUS[route.k] then ns.cdb.returnRoute = nil end
+    -- erstes Laden dieser Route: Einstieg hinter dem Fortschritt, den Questlog und Abgaben belegen
+    if entry and ns.cdb.pointer[id] == nil and not R.BONUS[route.k] and ns.questsReady then
+        local at = R.EntryPoint(route, S.Player())
+        if at then ns.cdb.pointer[id] = at end
+    end
     return true
+end
+
+-- Einstieg mitten drin (Umsteiger, Figur schon unterwegs): H ist der letzte geltende Schritt, der eine
+-- abgegebene Quest annimmt oder abgibt oder eine Quest annimmt, die im Log steht. Gibt es keinen, beginnt
+-- die Route vorn (nil). Sonst beginnt sie beim ersten Schritt bis H, der eine Quest aus dem Log annimmt oder
+-- noch offene Arbeit an ihr hat (Ziel oder Abgabe), spätestens bei H + 1: so bleibt alles zur Quest im Log
+-- erreichbar, auch ihre Annahme, falls du sie abbrichst. Davor liegende
+-- Lehrer-, Ruhestein-, Flug- und nie angenommene Quest-Schritte entfallen: wer schon hier ist, hat sie
+-- erledigt oder bewusst ausgelassen.
+function R.EntryPoint(route, player)
+    local steps = route.s or {}
+    local last
+    for si = 1, #steps do
+        local s = steps[si]
+        if P.Applies(s, player) then
+            for _, entry in ipairs(P.Actions(s, player)) do
+                local a = entry.a
+                if a.q and ((a[1] == "accept" or a[1] == "turnin") and S.TurnedIn(a.q)
+                    or a[1] == "accept" and S.OnQuest(a.q)) then
+                    last = si
+                end
+            end
+        end
+    end
+    if not last or last >= #steps then return nil end
+    for si = 1, last do
+        local s = steps[si]
+        if P.Applies(s, player) then
+            for _, entry in ipairs(P.Actions(s, player)) do
+                local a = entry.a
+                if a.q and S.OnQuest(a.q) and (a[1] == "accept" or a[1] == "turnin" or a[1] == "complete"
+                    or a[1] == "collect") then
+                    return si > 1 and si or nil
+                end
+            end
+        end
+    end
+    return last + 1
 end
 
 -- Route frisch starten: Zeiger, übersprungene und zurückgestellte Schritte vergessen, dann laden. Für
@@ -1008,13 +1053,15 @@ end
 function R.AutoSelect(force)
     local player = S.Player()
     local current = ns.cdb.route and R.Get(ns.cdb.route)
+    -- von Hand ausgelöst (force) oder erste Route der Figur: Einstieg beim belegten Fortschritt
+    local entry = force or ns.cdb.route == nil
     -- Route einer anderen Klasse oder Rasse (vor 2026-11-17 möglich): nicht behalten
     if current and not R.Allowed(current, player) then current, force = nil, true end
     if current and not force and current.hi and player.level <= current.hi + 1 then return current.id end
     -- eine gestartete Zusatz-Route (Schlafsack, Dungeon-Vorbereitung) ersetzt kein Levelaufstieg
     if current and not force and R.IsBonus(current) then return current.id end
     local best = R.FindRoute(player)
-    if best then R.Load(best.id) return best.id end
+    if best then R.Load(best.id, entry) return best.id end
     return nil
 end
 
@@ -1037,29 +1084,93 @@ function R.Skip(si)
     if ns.cdb.back and ns.cdb.back[id] == si then ns.cdb.back[id] = nil end
 end
 
--- Einen Haupt-Schritt zurück: Zeiger auf den vorigen geltenden Schritt mit blockierenden Handlungen.
-function R.Back(view)
-    local route = view and view.route
-    if not (route and view.main) then return end
-    local player = S.Player()
-    for si = view.main - 1, 1, -1 do
+-- Einen Haupt-Schritt zurück: Zeiger auf den vorigen geltenden Schritt mit blockierenden Handlungen. Steps mit
+-- "erledigt mit" (cw, etwa die Bank vor dem Flug) zählen mit: "Zurück" erzwingt sie als Haupt-Schritt, sonst
+-- kämst du an ihren Inhalt nie wieder heran (Bericht 2026-12-06: Bank-Schritt nicht mehr lesbar). Gibt es in der Route keinen davor (erster
+-- Schritt, den deine Figur macht), geht es zum letzten Schritt der Route, die in diese führt (Bericht
+-- 2026-12-06: Knopf tat am Routenanfang nichts). Liefert den Schritt (und die Route, wenn sie wechselt).
+-- Dazu Schritte, die nichts blockieren, aber eine Anweisung tragen, die du nachlesen willst
+local BACK_ALSO = { bankdeposit = true, bankwithdraw = true, vendor = true, trainer = true }
+local function StepBefore(route, from, player)
+    for si = from - 1, 1, -1 do
         local s = route.s[si]
         if P.Applies(s, player) then
             for _, entry in ipairs(P.Actions(s, player)) do
-                if P.BLOCKING[entry.a[1]] then
-                    ns.cdb.pointer[route.id] = si
-                    ns.cdb.back = ns.cdb.back or {}
-                    ns.cdb.back[route.id] = si
-                    local m = ns.cdb.manual[route.id]
-                    if m then m[si] = nil end
-                    local o = ns.cdb.open and ns.cdb.open[route.id]
-                    if o then o[si] = nil end
-                    R.ResetPassed(route.id) -- zurück heißt: die Wegkette dieses Schritts wieder von vorn
-                    return si
+                local tag = entry.a[1]
+                if P.BLOCKING[tag] or BACK_ALSO[tag] then return si end
+            end
+        end
+    end
+    return nil
+end
+
+-- Route, deren Folge-Liste (nx) für deine Figur in diese führt; gleiche Art bevorzugt
+local function RouteBefore(route, player)
+    local found
+    for _, r in ipairs(ns.routes or {}) do
+        if r.id ~= route.id and R.Allowed(r, player) then
+            for _, nx in ipairs(r.nx or {}) do
+                if nx.id == route.id and ns.Cond.Eval(nx.c, player) then
+                    if r.k == route.k then return r end
+                    found = found or r
                 end
             end
         end
     end
+    return found
+end
+
+local function GoBack(route, si)
+    ns.cdb.pointer[route.id] = si
+    ns.cdb.back = ns.cdb.back or {}
+    ns.cdb.back[route.id] = si
+    local m = ns.cdb.manual[route.id]
+    if m then m[si] = nil end
+    local o = ns.cdb.open and ns.cdb.open[route.id]
+    if o then o[si] = nil end
+    return R.ResetPassed(route.id) -- zurück heißt: die Wegkette dieses Schritts wieder von vorn
+end
+
+-- Vorigen Schritt der (geladenen) Route suchen, der nach dem Zurücksetzen auch wirklich Haupt-Schritt wird. Reine
+-- Reise-Schritte (Flug, Zone) überspringt die Auswertung zugunsten des nächsten Arbeitsschritts; Zurück auf so
+-- einen Schritt hieße sonst: kein Haupt-Schritt, Route fertig, zurück in die Folge-Route (Bericht 2026-12-06,
+-- 36-38 Stranglethorn Vale II Schritt 116 "Flug nach Stormwind"). Gescheiterte Versuche werden zurückgenommen.
+local function TryBack(route, from, player)
+    local si = StepBefore(route, from, player)
+    while si do
+        -- Die Auswertung schreibt auch Begleiter (comp) und offene Quests (open) neu: alles sichern, was sie anfasst
+        local id = route.id
+        local m, o = ns.cdb.manual[id], ns.cdb.open and ns.cdb.open[id]
+        local openCopy = o and {}
+        if o then for k, v in pairs(o) do openCopy[k] = v end end
+        local saved = { ns.cdb.pointer[id], ns.cdb.back and ns.cdb.back[id], m and m[si], ns.cdb.comp and ns.cdb.comp[id] }
+        local removed = GoBack(route, si) -- zurückgesetzte Wegpunkte dieser Route
+        if R.Evaluate(id).main == si then return si end
+        ns.cdb.pointer[id] = saved[1]
+        ns.cdb.back[id] = saved[2]
+        if m then m[si] = saved[3] end
+        if ns.cdb.open then ns.cdb.open[id] = openCopy end
+        if ns.cdb.comp then ns.cdb.comp[id] = saved[4] end
+        R.RestorePassed(removed) -- gescheitert: die Wegpunkte wieder zurückschreiben
+        si = StepBefore(route, si, player)
+    end
+    return nil
+end
+
+function R.Back(view)
+    local route = view and view.route
+    if not (route and view.main) then return nil end
+    local player = S.Player()
+    local si = TryBack(route, view.main, player)
+    if si then return si end
+    if R.IsBonus(route) then return nil end
+    local prev = RouteBefore(route, player)
+    if not prev then return nil end
+    R.Load(prev.id)
+    si = TryBack(prev, #prev.s + 1, player)
+    if si then return si, prev.id end
+    R.Load(route.id)
+    return nil
 end
 
 -- Angezeigte Schritte in Reihenfolge: Vorlauf, Dauerläufer, "erledigt mit", Nachholen, Haupt-Schritt,
@@ -1284,12 +1395,30 @@ end
 -- (ohne Arbeit, nicht der letzte des Schritts) bis dahin bleibt erreicht, auch wenn du seinen Radius
 -- wieder verlässt; sonst schickt der Pfeil dich zum vorigen Punkt zurück (Grenze Ashenvale/Brachland).
 local passed = {}
+-- Entfernt die gemerkten Wegpunkte einer Route und liefert sie als { key = far } zurück.
+-- routeId nil verwerft die ganze Tabelle und gibt sie als alte zurück. Ein gescheiterter
+-- "Zurück"-Versuch bekommt die Einträge über R.RestorePassed wieder zurückgeschrieben.
 function R.ResetPassed(routeId)
-    if not routeId then passed = {} return end
-    local prefix = routeId .. "#"
-    for key in pairs(passed) do
-        if key:sub(1, #prefix) == prefix then passed[key] = nil end
+    if not routeId then
+        local old = passed
+        passed = {}
+        return old
     end
+    local prefix = routeId .. "#"
+    local removed = {}
+    for key in pairs(passed) do
+        if key:sub(1, #prefix) == prefix then
+            removed[key] = passed[key]
+            passed[key] = nil
+        end
+    end
+    return removed
+end
+
+-- Schreibt Einträge, die R.ResetPassed entfernt hat, zurück in die Wegketten.
+function R.RestorePassed(entries)
+    if not entries then return end
+    for key, value in pairs(entries) do passed[key] = value end
 end
 
 function R.Waypoint(view)

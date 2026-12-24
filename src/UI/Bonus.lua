@@ -219,7 +219,7 @@ local function CheckDanger()
         ns.F("%d enemies here are %d or more levels above you. Level up first or skip this step with >.", count, DANGER_GAP)
 end
 
--- Camping: Sammelbuff "Camp Benefits" nach 1 Minute /sit am Lagerfeuer (Warcraft Tavern, Camping Guide).
+-- Camping: Sammelbuff "Camp Benefits" nach 1 Minute /sit am Lagerfeuer (Camping-Guide-Quelle).
 local function CheckCamp()
     local aura = FindAura("camp")
     if aura then

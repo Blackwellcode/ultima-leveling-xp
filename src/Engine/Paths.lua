@@ -30,6 +30,15 @@ local BACK_PENALTY = 2  -- Aufschlag je Yard, den ein Einstieg ins Netz weiter v
 local LOOP_CUT = 20     -- Yards: führt der Weg so nah an deinem Standort vorbei, ist das davor eine Schleife ...
 local LOOP_BEHIND = 10  -- Yards: ... aber nur, wenn sie hinter dich führt (so viel weiter vom Ziel als du)
 local MAX_VISITS = 4000 -- Obergrenze je Suche, damit eine Neuberechnung nie ruckelt (sonst Luftlinie)
+-- Lückenbrücke: findet das Netz keine Verbindung (Routen fliegen über eine Gegend, niemand ist dort gelaufen),
+-- darf die Suche unbekanntes Gelände gerade überbrücken. Ein Yard Brücke zählt BRIDGE_COST Yards, damit bekannte
+-- Wege Vorrang haben; eine Brücke ist höchstens BRIDGE lang. Brücken enden nur an Routenknoten (über HUB-Raster),
+-- nie an Laufspuren: neben einer Spur ohne Verbindung liegt meist ein Fluss oder eine Klippe.
+local BRIDGE = 600
+local BRIDGE_COST = 1.5
+local HUB = 200         -- Yards: Raster der Brückenköpfe (ein Routenknoten je Zelle)
+local STRAIGHT_COST = 2 -- die ganze Luftlinie durch unbekanntes Gelände: ein Yard zählt 2 (eine lange Gerade trifft
+                        -- eher auf Berg oder See als eine kurze Brücke zwischen bekannten Wegen)
 local TELEPORT = { fly = true, hs = true, zone = true, home = true }
 
 local graph = {}        -- [Kontinent] = { cell = {}, buckets = {}, near = {}, count = 0 }
@@ -41,7 +50,7 @@ local function Dist(ax, ay, bx, by) return math.sqrt((ax - bx) ^ 2 + (ay - by) ^
 local function Graph(ci)
     local g = graph[ci]
     if not g then
-        g = { cell = {}, buckets = {}, near = {}, count = 0 }
+        g = { cell = {}, buckets = {}, near = {}, hubs = {}, count = 0 }
         graph[ci] = g
     end
     return g
@@ -59,6 +68,12 @@ local function AddTo(index, key, node)
     local list = index[key]
     if not list then list = {}; index[key] = list end
     list[#list + 1] = node
+end
+
+-- Brückenkopf: erster Routenknoten seiner HUB-Zelle
+local function AddHub(g, node)
+    local key = math.floor(node.x / HUB) .. ":" .. math.floor(node.y / HUB)
+    if not g.hubs[key] then g.hubs[key] = node end
 end
 
 -- Nahe Knoten anderer Laufwege verbinden (feines Raster, nur die 3x3 Nachbarzellen). Zwei Knoten aus
@@ -88,6 +103,7 @@ local function NodeAt(g, x, y, trail)
         if node.trail and not trail then
             node.trail = nil
             LinkNear(g, node)
+            AddHub(g, node)
         end
         return node
     end
@@ -98,6 +114,7 @@ local function NodeAt(g, x, y, trail)
     AddTo(g.buckets, math.floor(x / BUCKET) .. ":" .. math.floor(y / BUCKET), node)
     LinkNear(g, node)
     AddTo(g.near, math.floor(x / LINK) .. ":" .. math.floor(y / LINK), node)
+    if not trail then AddHub(g, node) end
     return node
 end
 
@@ -425,33 +442,51 @@ local function Resample(list, step)
     return out
 end
 
--- Weg von (px, py) nach (tx, ty) auf Kontinent ci als Liste von Punkten { x, y, ci, w = true }, dazu
--- seine Länge. Sonst nil, nil und der Grund: "direct" (die Luftlinie ist bewusst besser: kurz, Umweg zu groß, Gelände
--- begangen, Weg praktisch gerade) oder "none" (Netz nicht fertig, kein Netz in der Nähe, kein Weg gefunden).
-function Paths.Find(ci, px, py, tx, ty)
-    if not ready then return nil, nil, "none" end
-    local g = graph[ci]
-    if not g then return nil, nil, "none" end
-    local direct = Dist(px, py, tx, ty)
-    if direct <= DIRECT then return nil, nil, "direct" end
-    local starts, goals = Nearby(g, px, py), Nearby(g, tx, ty)
-    if #starts == 0 or #goals == 0 then return nil, nil, "none" end
+-- Brückenköpfe im Umkreis BRIDGE um (x, y): { Knoten, Entfernung }
+local function Hubs(g, x, y)
+    local list = {}
+    local hx, hy = math.floor(x / HUB), math.floor(y / HUB)
+    local r = math.ceil(BRIDGE / HUB)
+    for i = hx - r, hx + r do
+        for j = hy - r, hy + r do
+            local node = g.hubs[i .. ":" .. j]
+            if node then
+                local d = Dist(node.x, node.y, x, y)
+                if d <= BRIDGE then list[#list + 1] = { node, d } end
+            end
+        end
+    end
+    return list
+end
 
+-- A* von den Einstiegen (starts) zu den Ausstiegen (goals) bis zum Ziel. bridge: zusätzlich gerade Stücke über
+-- unbekanntes Gelände (Lückenbrücke, siehe BRIDGE). Liefert die Kosten (ohne Aufschlag des Einstiegs), die
+-- Vorgänger-Tabelle und den Zielknoten; nil, wenn kein Weg.
+local function Search(g, starts, goals, px, py, tx, ty, direct, bridge)
     -- Ausstieg: Restweg vom Netzpunkt bis zum Ziel
     local exit = {}
     for _, c in ipairs(goals) do exit[c[1]] = c[2] end
     local GOAL = { x = tx, y = ty }
-
     local open, gScore, came, closed = {}, {}, {}, {}
     -- Einstieg hinter dir (weiter vom Ziel als du): Aufschlag, sonst dreht der Pfeil nach einer Neuberechnung um,
     -- nur weil der Weg über einen Punkt hinter dir minimal kürzer ist. Die gemeldete Länge bleibt ohne Aufschlag.
     local penalty = {}
-    for _, c in ipairs(starts) do
-        local node, d = c[1], c[2]
+    local function Start(node, d)
         local back = math.max(0, Dist(node.x, node.y, tx, ty) - direct) * BACK_PENALTY
         if not gScore[node] or d + back < gScore[node] then
             gScore[node], penalty[node] = d + back, back
             Push(open, node, d + back + GREED * Dist(node.x, node.y, tx, ty))
+        end
+    end
+    for _, c in ipairs(starts) do Start(c[1], c[2]) end
+    if bridge then
+        for _, c in ipairs(Hubs(g, px, py)) do Start(c[1], c[2] * BRIDGE_COST) end
+    end
+    local function Relax(from, node, tentative)
+        if not gScore[node] or tentative < gScore[node] then
+            gScore[node] = tentative
+            came[node] = from
+            Push(open, node, node == GOAL and tentative or (tentative + GREED * Dist(node.x, node.y, tx, ty)))
         end
     end
     local visits = 0
@@ -462,35 +497,52 @@ function Paths.Find(ci, px, py, tx, ty)
             closed[current] = true
             visits = visits + 1
             local base = gScore[current]
-            if exit[current] then
-                local total = base + exit[current]
-                if not gScore[GOAL] or total < gScore[GOAL] then
-                    gScore[GOAL] = total
-                    came[GOAL] = current
-                    Push(open, GOAL, total)
+            if exit[current] then Relax(current, GOAL, base + exit[current]) end
+            if bridge and not current.trail then
+                local d = Dist(current.x, current.y, tx, ty)
+                if d <= BRIDGE then Relax(current, GOAL, base + d * BRIDGE_COST) end
+                for _, c in ipairs(Hubs(g, current.x, current.y)) do
+                    if not closed[c[1]] then Relax(current, c[1], base + c[2] * BRIDGE_COST) end
                 end
             end
             for nb in pairs(current.adj) do
-                local tentative = base + Dist(current.x, current.y, nb.x, nb.y)
-                if not gScore[nb] or tentative < gScore[nb] then
-                    gScore[nb] = tentative
-                    came[nb] = current
-                    Push(open, nb, tentative + GREED * Dist(nb.x, nb.y, tx, ty))
-                end
+                Relax(current, nb, base + Dist(current.x, current.y, nb.x, nb.y))
             end
         end
     end
     local length = gScore[GOAL]
-    if length then
-        -- Aufschlag des Einstiegs wieder abziehen: die Länge ist der echte Weg
-        local first = came[GOAL]
-        while first and came[first] do first = came[first] end
-        length = length - (first and penalty[first] or 0)
+    if not length then return nil end
+    -- Aufschlag des Einstiegs wieder abziehen
+    local first = came[GOAL]
+    while first and came[first] do first = came[first] end
+    return length - (first and penalty[first] or 0), came, GOAL
+end
+
+-- Weg von (px, py) nach (tx, ty) auf Kontinent ci als Liste von Punkten { x, y, ci, w = true }, dazu
+-- seine Länge. Sonst nil, nil und der Grund: "direct" (die Luftlinie ist bewusst besser: kurz, Umweg zu groß, Gelände
+-- begangen, Weg praktisch gerade) oder "none" (Netz nicht fertig, kein Netz in der Nähe, auch mit Lückenbrücke kein
+-- Weg, der besser ist als die Luftlinie).
+function Paths.Find(ci, px, py, tx, ty)
+    if not ready then return nil, nil, "none" end
+    local g = graph[ci]
+    if not g then return nil, nil, "none" end
+    local direct = Dist(px, py, tx, ty)
+    if direct <= DIRECT then return nil, nil, "direct" end
+    local starts, goals = Nearby(g, px, py), Nearby(g, tx, ty)
+    local length, came, GOAL
+    if #starts > 0 and #goals > 0 then
+        length, came, GOAL = Search(g, starts, goals, px, py, tx, ty, direct, false)
     end
-    if not length then return nil, nil, "none" end
-    if length > DETOUR * direct + DETOUR_ADD then return nil, nil, "direct" end
+    local bridged = false
+    if not length then
+        length, came, GOAL = Search(g, starts, goals, px, py, tx, ty, direct, true)
+        -- Brücken kosten mehr als bekannter Weg; nicht günstiger als die ganze Luftlinie: Luftlinie
+        if not length or length >= STRAIGHT_COST * direct then return nil, nil, "none" end
+        bridged = true
+    end
+    if not bridged and length > DETOUR * direct + DETOUR_ADD then return nil, nil, "direct" end
     -- Begangenes Gelände: ein Bogen des Netzes ist dort kein nötiger Umweg
-    if length > OPEN_DETOUR * direct then
+    if not bridged and length > OPEN_DETOUR * direct then
         -- Korridor: Knoten höchstens COVER neben dem gefundenen Weg (Spieler, Netzpunkte, Ziel)
         local poly, n = { { x = tx, y = ty } }, came[GOAL]
         while n do
@@ -521,6 +573,11 @@ function Paths.Find(ci, px, py, tx, ty)
         node = came[node]
     end
     table.insert(line, 1, { x = px, y = py })
+    if bridged then
+        -- Länge mit Brücken: der echte Linienzug (die Suchkosten enthalten den Brückenaufschlag)
+        length = 0
+        for i = 2, #line do length = length + Dist(line[i - 1].x, line[i - 1].y, line[i].x, line[i].y) end
+    end
     line = Simplify(CutLoops(line), SIMPLIFY)
     -- Weg ist nach dem Glätten praktisch gerade: Luftlinie
     if #line <= 2 then return nil, nil, "direct" end

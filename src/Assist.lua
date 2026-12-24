@@ -92,7 +92,7 @@ end
 
 ns.On("READY", BuildTarget)
 ns.On("VIEW", function(view)
-    wantedNames = ns.db.buttons.target and StepNames(view) or nil
+    wantedNames = ns.db.buttons.target and not ns.Paused() and StepNames(view) or nil
     if wantedNames then
         local lines = { "/cleartarget" }
         for _, n in ipairs(wantedNames) do lines[#lines + 1] = "/targetexact " .. n end
@@ -129,7 +129,7 @@ end
 -- Kauft höchstens den verlangten Rang. Rang noch nicht geladen: nichts kaufen, kurz darauf erneut versuchen.
 local function OnTrainer(try)
     if not (GetNumTrainerServices and GetTrainerServiceInfo and BuyTrainerService) then return end
-    if not trainerOpen or not ns.db.autoTrain or IsShiftKeyDown() then return end
+    if not trainerOpen or not ns.db.autoTrain or IsShiftKeyDown() or ns.Paused() then return end
     local wanted, missing = {}, false
     -- Pflicht-Lernen (train) und Lernen als Bedingung (trainskip, ".train ID,1"): diese ist keine Pflicht und steht
     -- deshalb nicht unter den offenen Handlungen; gekauft wird sie trotzdem, solange der Zauber fehlt
@@ -257,7 +257,7 @@ local function OnTaxi()
     -- Neue Flugpunkte oder entfallener Flug: sofort neu auswerten, damit der Reiseplaner den bekannten
     -- Flugpunkt wählt, über den du am schnellsten ankommst (Travel.flyTarget), solange die Karte offen ist
     if (learned or skipped) and ns.Update then ns.Update() else ns.RequestUpdate() end
-    if not (ns.db.autoFly and not IsShiftKeyDown() and TakeTaxiNode) then return end
+    if not (ns.db.autoFly and not IsShiftKeyDown() and not ns.Paused() and TakeTaxiNode) then return end
     -- Flugziel aus dem Reiseplaner (Flug spart Laufweg), sonst das Ziel eines fly-Schritts der Route
     local planned, plannedId = ns.Travel.flyTarget, ns.Travel.flyTargetId
     if planned then

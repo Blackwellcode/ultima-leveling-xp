@@ -4,9 +4,8 @@ local _, ns = ...
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 local SKULL = "Interface\\TargetingFrame\\UI-TargetingFrame-Skull"
-local FONT = STANDARD_TEXT_FONT
 local QUEST_ICON, QUEST_FONT = 20, 15
-local DARK = 0.067 -- Rahmenfarbe von EllesmereUI für Einheiten ohne Levelfarbe
+local DARK = ns.Theme.color.plateEdge
 
 local db
 local plateWidgets = {}
@@ -191,7 +190,7 @@ local function CreateWidget()
     w.quest:SetSize(1, 1)
     w.quest.icon = w.quest:CreateTexture(nil, "OVERLAY")
     w.quest.text = w.quest:CreateFontString(nil, "OVERLAY")
-    w.quest.text:SetFont(FONT, QUEST_FONT, "OUTLINE")
+    w.quest.text:SetFont(ns.FontPath("Bold"), QUEST_FONT, "OUTLINE")
     w.quest.icon:SetSize(QUEST_ICON, QUEST_ICON)
     w.quest.icon:SetPoint("LEFT", w.quest, "LEFT", 0, 0)
     w.quest.text:SetPoint("LEFT", w.quest.icon, "RIGHT", 2, 0)
@@ -233,13 +232,13 @@ local function Paint(w, unit, anchor)
             ColorEdges(w.edges, r, g, b, 1)
         elseif w.isPlate and ownsPlateBorder then
             LayoutEdges(w.edges, anchor, 0, 2)
-            ColorEdges(w.edges, DARK, DARK, DARK, 1)
+            ColorEdges(w.edges, DARK[1], DARK[2], DARK[3], 1)
         else
             ColorEdges(w.edges, 0, 0, 0, 0)
         end
     elseif w.isPlate and ownsPlateBorder then
         LayoutEdges(w.edges, anchor, 0, 2)
-        ColorEdges(w.edges, DARK, DARK, DARK, 1)
+        ColorEdges(w.edges, DARK[1], DARK[2], DARK[3], 1)
     else
         ColorEdges(w.edges, 0, 0, 0, 0)
     end
@@ -317,7 +316,7 @@ local function UpdateTarget()
         targetWidget.questPoint, targetWidget.questRelPoint = "LEFT", "RIGHT"
         targetWidget.questX, targetWidget.questY = 8, -10
         targetWidget.level = targetWidget:CreateFontString(nil, "OVERLAY")
-        targetWidget.level:SetFont(FONT, 16, "OUTLINE")
+        targetWidget.level:SetFont(ns.FontPath("Bold"), 16, "OUTLINE")
     end
     if not (db and db.enabled) or not UnitExists("target") then
         targetWidget:Hide()

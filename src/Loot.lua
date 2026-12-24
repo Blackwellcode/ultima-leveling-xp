@@ -16,7 +16,7 @@ local function AutoLooting(autoLoot)
 end
 
 local function OnLootReady(autoLoot)
-    if not (ns.db and ns.db.fastLoot) then return end
+    if not (ns.db and ns.db.fastLoot) or ns.Paused() then return end
     if not AutoLooting(autoLoot) then return end
     local now = GetTime()
     if now - last < GAP then return end

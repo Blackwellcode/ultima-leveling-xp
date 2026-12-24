@@ -27,6 +27,7 @@ local DEFAULTS = {
         autoTrain = true,      -- beim Lehrer die verlangten Zauber kaufen
         autoFly = true,        -- beim Flugmeister das Ziel wählen
         fastLoot = true,       -- bei automatischem Plündern alles sofort aufnehmen (src/Loot.lua)
+        questItems = true,     -- erledigte Quest-Items markieren, an der Bank einlagern (src/QuestItems.lua)
         travel = { flights = true, minSaving = 90 }, -- Reiseplaner: Flug/Ruhestein ab so vielen Sekunden Ersparnis
         tiles = { shown = true },
         announce = true,       -- verlorene Boni und Gefahren in der Bildschirmmitte melden
@@ -42,6 +43,7 @@ local DEFAULTS = {
     char = {
         -- route (aktive Routen-ID) und returnRoute entstehen bei der Routenwahl;
         -- talentBuild (Index des gewählten Leveling-Builds) bei eigener Wahl im Talentfenster, sonst automatisch
+        paused = false,        -- Pause-Knopf: keine Automatik, kein Pfeil, keine Kartenpunkte, keine Schrittzeilen
         manual = {},           -- [routeId] = { [stepIndex] = true } von Hand abgehakt
         pointer = {},          -- [routeId] = Index des aktuellen Haupt-Schritts (läuft nur vorwaerts)
         marks = {},            -- [routeId] = { [stepIndex .. ":" .. actionIndex] = true } Ereignis-Marken
@@ -105,6 +107,12 @@ end
 -------------------------------------------------------------------------------
 -- Gespeicherte Daten
 -------------------------------------------------------------------------------
+-- Pause (Knopf in der Leiste): der Fortschritt zählt weiter (Quests im Log), aber Ultima handelt und zeigt
+-- nichts, bis du fortsetzt
+function ns.Paused()
+    return ns.cdb ~= nil and ns.cdb.paused == true
+end
+
 function ns.InitDB(account, char)
     -- Oberflächen-Sprache folgt dem Client, bis du mit /ultima sprache selbst wählst (langChosen).
     -- So wird auch ein früher automatisch gesetztes "deDE" wieder zur Client-Sprache.

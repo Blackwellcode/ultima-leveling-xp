@@ -799,6 +799,80 @@ check("Zurück: voriger (erledigter) Schritt bleibt Haupt-Schritt", tv.main == 3
 R.Skip(tv2.main)
 tv2 = R.Evaluate()
 check("Zurück: Überspringen geht wieder vorwärts", tv2.main == 3, "Schritt " .. tostring(tv2.main))
+-- Zurück auf einen "erledigt mit"-Schritt (Bericht 2026-12-06: Bank-Schritt vor dem Flug nicht mehr lesbar): er
+-- wird per Zurück Haupt-Schritt, Überspringen geht wieder vorwärts
+ResetWorld(22)
+AddRoute({ id = "T:route:bank", k = "route", n = "Bank", s = {
+    { a = { { "accept", q = 900321 } } },
+    { a = { { "bankdeposit", raw = "2589" } }, cw = "next" },
+    { a = { { "accept", q = 900322 } } },
+} })
+ns.cdb.route = "T:route:bank"
+W.onLog[900321] = true
+tv = R.Evaluate()
+local bankFrom = tv.main
+backTo = R.Back(tv)
+tv2 = R.Evaluate()
+check("Zurück: Bank-Schritt (erledigt mit) wird Haupt-Schritt", bankFrom == 3 and backTo == 2 and tv2.main == 2,
+    ("vorher %s, zurück %s, danach %s"):format(tostring(bankFrom), tostring(backTo), tostring(tv2.main)))
+R.Skip(tv2.main)
+tv2 = R.Evaluate()
+check("Zurück: nach dem Bank-Schritt wieder vorwärts", tv2.main == 3, "Schritt " .. tostring(tv2.main))
+-- Zurück am Routenanfang (Bericht 2026-12-06: Knopf tat nichts): letzter Schritt der Route, die hierher führt;
+-- ein reiner Wegpunkt davor ist kein Haupt-Schritt und zählt nicht
+ResetWorld(22)
+AddRoute({ id = "T:route:vorher", k = "route", n = "Vorher", nx = { { id = "T:route:nachher" } }, s = {
+    { a = { { "accept", q = 900311 } } },
+    { a = { { "accept", q = 900312 } } },
+} })
+AddRoute({ id = "T:route:nachher", k = "route", n = "Nachher", s = {
+    { a = { { "goto", m = 1, x = 1, y = 1 } } },
+    { a = { { "accept", q = 900314 } } },
+    { a = { { "accept", q = 900315 } } },
+} })
+ns.cdb.route = "T:route:nachher"
+ns.cdb.pointer["T:route:nachher"] = 2
+W.onLog[900311], W.onLog[900312], W.onLog[900313] = true, true, true
+tv = R.Evaluate()
+local startMain = tv.main
+local prevSi, prevId = R.Back(tv)
+tv2 = R.Evaluate()
+check("Zurück am Routenanfang: letzter Schritt der vorigen Route", startMain == 2 and prevId == "T:route:vorher" and prevSi == 2
+    and ns.cdb.route == "T:route:vorher" and tv2.main == 2,
+    ("vorher %s, zurück %s/%s, Route %s, danach %s"):format(tostring(startMain), tostring(prevSi), tostring(prevId),
+        tostring(ns.cdb.route), tostring(tv2.main)))
+R.Skip(tv2.main)
+tv2 = R.Evaluate()
+check("Zurück am Routenanfang: Überspringen beendet die vorige Route wieder", tv2.finished == true, tostring(tv2.main))
+
+-- h) Wegkette: gescheiterter Zurückversuch stellt die gemerkten Wegpunkte wieder her
+--    (als Round-Trip über R.ResetPassed / R.RestorePassed, da ein fehlgeschlagenes R.Back schwer
+--    herbeizuführen ist)
+ResetWorld(22)
+AddRoute({ id = "T:route:passed", k = "route", n = "Passed", s = {
+    { a = { { "goto", m = 1, x = 1, y = 1 }, { "accept", q = 900701 } } },
+} })
+ns.cdb.route = "T:route:passed"
+local acts = P.Actions(R.Get("T:route:passed").s[1], S.Player())
+W.pos = acts[1].a -- am Wegpunkt: der goto ist erreicht
+local tv = R.Evaluate()
+local key = "T:route:passed#1"
+R.Waypoint(tv) -- merkt den erreichten Wegpunkt
+local removed = R.ResetPassed("T:route:passed")
+check("Passed: ResetPassed liefert die entfernten Einträge {key = far}",
+    type(removed) == "table" and removed[key] == 1 and next(removed, key) == nil,
+    tostring(removed and removed[key]))
+local nochmal = R.ResetPassed("T:route:passed")
+check("Passed: danach ist nichts mehr entfernt", next(nochmal) == nil, tostring(nochmal))
+R.RestorePassed(removed)
+local wieder = R.ResetPassed("T:route:passed")
+check("Passed: RestorePassed schreibt die Einträge zurück", wieder[key] == 1, tostring(wieder and wieder[key]))
+R.RestorePassed(wieder) -- Eintrag wieder vorhanden, bevor ResetPassed(nil) die alte Tabelle liefert
+local alt = R.ResetPassed(nil) -- ohne routeId: die alte Tabelle
+check("Passed: ResetPassed ohne ID liefert die alte Tabelle", alt[key] == 1, tostring(alt and alt[key]))
+R.RestorePassed(alt)
+R.ResetPassed("T:route:passed") -- Aufräumen: nichts gemerkt bleibt
+ns.cdb.route = nil
 
 -- e) Optionale Abgabe (negative ID in der Quelle): wird abgegeben, wenn fertig, hält sonst nicht an
 check("Optionale Abgabe: Konverter liefert positive IDs",
@@ -1542,6 +1616,41 @@ do
         and R.HasTurnin(own, 900363, S.Player()) == 3)
 end
 
+-- Bank (Bericht 2026-12-06): "Lege folgende Items in die Bank" ohne Liste; die Zeile nennt jetzt die Items aus den
+-- IDs der Daten, noch nicht geladene werden angefordert und bis dahin mit ID genannt
+do
+    local realName = S.ItemName
+    local hadItem = C_Item
+    local requested = {}
+    C_Item = setmetatable({ RequestLoadItemDataByID = function(i) requested[#requested + 1] = i end }, { __index = hadItem or {} })
+    S.ItemName = function(i) return ({ [5233] = "Stone of Relu", [5234] = "Flagongut's Fossil" })[i] end
+    local dep = ns.Text.Action({ "bankdeposit", raw = "5233,5234,5996", t = "Deposit the following items into your bank:" })
+    check("Bank: Einlagern nennt die Items", dep:find("Stone of Relu", 1, true) ~= nil and dep:find("Flagongut's Fossil", 1, true) ~= nil
+        and dep:find("5996", 1, true) ~= nil and dep:find("following", 1, true) == nil, dep)
+    check("Bank: ungeladenes Item wird angefordert", #requested == 1 and requested[1] == 5996, table.concat(requested, ","))
+    local wd = ns.Text.Action({ "bankwithdraw", raw = "5233", t = "Withdraw the following items from your bank:" })
+    check("Bank: Herausnehmen nennt das Item", wd:find("Stone of Relu", 1, true) ~= nil and wd:find("Bank", 1, true) ~= nil, wd)
+    local empty = ns.Text.Action({ "bankdeposit", raw = "", t = "Deposit" })
+    check("Bank: ohne IDs bleibt der Datentext", empty == "Deposit", tostring(empty))
+    -- Bericht 2026-12-06: 25 Namen, die meisten nicht dabei; Seiten-Serien zusammengefasst, nur Mitgeführtes genannt
+    local pages = { [601] = "Green Hills - Page 1", [604] = "Green Hills - Page 4", [606] = "Green Hills - Page 6",
+        [700] = "Silk Cloth", [701] = "Blue Pearl" }
+    S.ItemName = function(i) return pages[i] end
+    local bags = { [601] = 1, [604] = 1, [700] = 5 }
+    C_Item.GetItemCount = function(i) return bags[i] or 0 end
+    local plain = function(s) return (s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) end
+    local grouped = plain(ns.Text.Action({ "bankdeposit", raw = "700,601,604,606,701" }))
+    check("Bank: nur Mitgeführtes, Seiten zusammengefasst", grouped:find("Silk Cloth; Green Hills - Page 1, 4", 1, true) ~= nil
+        and not grouped:find("Page 6", 1, true) and not grouped:find("Blue Pearl", 1, true), grouped)
+    bags = {}
+    local none = plain(ns.Text.Action({ "bankdeposit", raw = "700,601,604" }))
+    check("Bank: nichts dabei, dann die ganze Liste", none:find("Silk Cloth; Green Hills - Page 1, 4", 1, true) ~= nil, none)
+    local unloaded = plain(ns.Text.Action({ "bankdeposit", raw = "8001,8002" }))
+    check("Bank: ungeladene Platzhalter bleiben einzeln", unloaded:find("8001; ", 1, true) ~= nil
+        and unloaded:find("8002", 1, true) ~= nil, unloaded)
+    S.ItemName, C_Item = realName, hadItem
+end
+
 -- Ruhestein (Bericht 2026-12-01): Binde-Schritt nennt den Ort, Benutzen-Schritt das Ziel; "Hearth to Nijel's
 -- Point" ist nichts zu tun, wenn der Ruhestein woanders gebunden ist.
 do
@@ -1609,6 +1718,154 @@ do
     end
     check("Daten: Ruhestein nach Nijel's Point kennt das Gebiet", total > 0 and withArea == total, withArea .. " von " .. total)
     S.BindLocation = realBind
+end
+
+-------------------------------------------------------------------------------
+-- XPRate: reine Funktion mit injizierter Zeit (Engine/State.lua)
+-- Platzhalter unter 2 Min, Rate, Levelwechsel mit alter Max-XP, Restzeit, Fenster 15 Min
+-------------------------------------------------------------------------------
+do
+    local XPRate = ns.XPRate
+    XPRate.Reset()
+    local rate, remaining = XPRate.Rate(100, 620, 1000)
+    check("XP-Rate: ohne Messung ist Rate nil", rate == nil and remaining == nil)
+
+    -- 300 XP in 10 Minuten: 1800 XP/h, Rest 700 XP = 1400 s
+    XPRate.Reset()
+    XPRate.Update(100, 0, 1000, 14)
+    XPRate.Update(700, 300, 1000, 14)
+    rate, remaining = XPRate.Rate(700, 300, 1000)
+    check("XP-Rate: 300 XP in 10 Min -> 1800 XP/h", rate ~= nil and math.floor(rate + 0.5) == 1800,
+        tostring(rate) .. " XP/h")
+    check("XP-Rate: Restzeit 700 XP bei 1800 XP/h -> 1400 s", remaining ~= nil and math.floor(remaining + 0.5) == 1400,
+        tostring(remaining) .. " s")
+
+    -- Unter 2 Minuten Messzeit: Platzhalter
+    XPRate.Reset()
+    XPRate.Update(100, 0, 1000, 14)
+    XPRate.Update(200, 200, 1000, 14)
+    rate = XPRate.Rate(200, 200, 1000)
+    check("XP-Rate: unter 2 Min Messzeit -> Platzhalter", rate == nil, tostring(rate))
+
+    -- Levelwechsel: Level 14 bei 900 XP, Aufstieg, dann 200 XP in Level 15 (Max 1200);
+    -- die Max-XP 1000 vor dem Wechsel gilt als Meilenstein (300 XP in 200 s = 5400 XP/h)
+    XPRate.Reset()
+    XPRate.Update(100, 900, 1000, 14)
+    XPRate.Update(300, 200, 1200, 15)
+    rate, remaining = XPRate.Rate(300, 200, 1200)
+    check("XP-Rate: Levelwechsel verrechnet Max-XP vor dem Wechsel",
+        rate ~= nil and math.floor(rate + 0.5) == 5400, tostring(rate) .. " XP/h")
+    check("XP-Rate: Restzeit ueber den Levelwechsel -> 11 Min",
+        remaining ~= nil and math.floor(remaining / 60 + 0.5) == 11,
+        tostring(math.floor(remaining / 60 + 0.5)) .. " Min")
+
+    -- Gleitendes Fenster 15 Minuten: alte Proben fallen heraus
+    XPRate.Reset()
+    XPRate.Update(100, 0, 1000, 14)
+    XPRate.Update(1000, 500, 1000, 14)
+    rate = XPRate.Rate(1000, 500, 1000)
+    check("XP-Rate: 500 XP in 15 Min -> 2000 XP/h", rate ~= nil and math.floor(rate + 0.5) == 2000,
+        tostring(rate) .. " XP/h")
+    -- Eine neue Probe setzt das Fenster neu; die alte bei t=100 fallt heraus,
+    -- zu wenig Zeit seit der neuen Probe -> Platzhalter
+    XPRate.Update(1900, 600, 1000, 14)
+    rate = XPRate.Rate(1900, 600, 1000)
+    check("XP-Rate: alte Probe außerhalb des Fensters verworfen (100 XP in 15 Min -> 400 XP/h)",
+        rate ~= nil and math.floor(rate + 0.5) == 400, tostring(rate) .. " XP/h")
+    rate = XPRate.Rate(1901, 600, 1000)
+    check("XP-Rate: nur die neue Probe bleibt -> unter 2 Min -> Platzhalter", rate == nil, tostring(rate))
+end
+
+-- Einstieg mitten drin (Analyse 2026-12-07, Stufe 2 Punkt 7): erstes Laden einer Route setzt den Zeiger hinter
+-- den belegten Fortschritt; Quests im Log bleiben samt Annahme erreichbar
+do
+    local function Entry(id, steps)
+        AddRoute({ id = id, k = "route", n = id, s = steps })
+        ns.cdb.pointer[id] = nil
+        R.Load(id, true)
+        return ns.cdb.pointer[id], R.Evaluate()
+    end
+    ns.questsReady = true
+    ResetWorld(22)
+    -- Lehrer, Ruhestein und abgegebene Quests vorn, danach eine nie angenommene Quest
+    W.turned[900951], W.turned[900952] = true, true
+    local ptr, v = Entry("T:route:einstieg1", {
+        { a = { { "train", sp = 900990 } } },
+        { a = { { "accept", q = 900951 } } },
+        { a = { { "hs" } } },
+        { a = { { "turnin", q = 900951 }, { "accept", q = 900952 } } },
+        { a = { { "turnin", q = 900952 } } },
+        { a = { { "accept", q = 900953 } } },
+    })
+    check("Einstieg: Zeiger hinter der letzten abgegebenen Quest", ptr == 6 and v.main == 6,
+        "Zeiger " .. tostring(ptr) .. ", Schritt " .. tostring(v.main))
+
+    -- Quest im Log: ihre Annahme bleibt erreichbar (Abbruch -> neu annehmen)
+    ResetWorld(22)
+    W.turned[900961] = true
+    W.onLog[900962] = true
+    HAS_OBJECTIVES[900962] = true
+    ptr = Entry("T:route:einstieg2", {
+        { a = { { "train", sp = 900991 } } },
+        { a = { { "accept", q = 900962 } } },
+        { a = { { "accept", q = 900961 } } },
+        { a = { { "turnin", q = 900961 } } },
+        { a = { { "turnin", q = 900962 } } },
+    })
+    check("Einstieg: beginnt bei der Annahme einer Quest im Log", ptr == 2, "Zeiger " .. tostring(ptr))
+
+    -- frische Figur ohne Fortschritt: Route beginnt vorn
+    ResetWorld(22)
+    ptr = Entry("T:route:einstieg3", {
+        { a = { { "train", sp = 900992 } } },
+        { a = { { "accept", q = 900971 } } },
+    })
+    check("Einstieg: ohne Fortschritt vorn", ptr == nil or ptr == 1, "Zeiger " .. tostring(ptr))
+
+    -- vorhandener Zeiger bleibt unangetastet (zweites Laden)
+    ResetWorld(22)
+    W.turned[900981] = true
+    AddRoute({ id = "T:route:einstieg4", k = "route", n = "e4", s = {
+        { a = { { "train", sp = 900993 } } },
+        { a = { { "turnin", q = 900981 } } },
+        { a = { { "accept", q = 900982 } } },
+    } })
+    ns.cdb.pointer["T:route:einstieg4"] = 1
+    R.Load("T:route:einstieg4", true)
+    check("Einstieg: gespeicherter Zeiger bleibt", ns.cdb.pointer["T:route:einstieg4"] == 1)
+
+    -- Questlog noch nicht gelesen: kein Einstieg berechnet
+    ResetWorld(22)
+    W.turned[900981] = true
+    ns.questsReady = false
+    ns.cdb.pointer["T:route:einstieg4"] = nil
+    R.Load("T:route:einstieg4", true)
+    check("Einstieg: ohne gelesenes Questlog kein Sprung", ns.cdb.pointer["T:route:einstieg4"] == nil)
+    ns.questsReady = true
+
+    -- Weiterschalten in eine Folge-Route (R.Load ohne entry): kein Sprung, auch wenn ihre ersten Quests
+    -- schon in der Vorgänger-Route abgegeben wurden (code-pruefer 2026-12-07, Befund hoch)
+    ResetWorld(22)
+    W.turned[900985], W.turned[900986] = true, true
+    AddRoute({ id = "T:route:einstieg5", k = "route", n = "e5", s = {
+        { a = { { "accept", q = 900987 } } },
+        { a = { { "turnin", q = 900985 } } },
+        { a = { { "turnin", q = 900986 } } },
+        { a = { { "accept", q = 900988 } } },
+    } })
+    ns.cdb.pointer["T:route:einstieg5"] = nil
+    R.Load("T:route:einstieg5")
+    check("Einstieg: Folge-Route ohne Sprung", ns.cdb.pointer["T:route:einstieg5"] == nil)
+
+    -- "Automatisch" ist eine Handwahl: Sprung auch, wenn die Figur schon eine andere Route hat
+    local find = R.FindRoute
+    R.FindRoute = function() return R.Get("T:route:einstieg5") end
+    ns.cdb.route, ns.cdb.pointer["T:route:einstieg5"] = "T:route:einstieg4", nil
+    R.AutoSelect(true)
+    R.FindRoute = find
+    check("Einstieg: Automatisch springt hinter den Fortschritt", ns.cdb.route == "T:route:einstieg5"
+        and ns.cdb.pointer["T:route:einstieg5"] == 4, "Zeiger " .. tostring(ns.cdb.pointer["T:route:einstieg5"]))
+    ns.cdb.route = nil
 end
 
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))

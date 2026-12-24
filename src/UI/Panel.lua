@@ -72,19 +72,47 @@ local GLYPH = {
     collect = "collect", vendor = "collect", target = "talk", ["goto"] = "goto", zone = "ship", subzone = "goto",
     fly = "fly", fp = "fly", hs = "home", home = "home", train = "train", trainer = "train", xp = "xp",
     use = "use", equip = "use", boat = "ship", zeppelin = "ship", tram = "ship", xpskip = "xp", group = "help", trainskip = "train",
-    aura = "goto", auraskip = "goto",
+    aura = "goto", auraskip = "goto", bankdeposit = "collect", bankwithdraw = "collect",
 }
 
 -- Verb und Objekt aus dem übersetzten Text trennen: "Annehmen: X" -> "Annehmen", "X".
 -- Gilt für Vorlagen mit dem Verb vorn ("Go to %s") und hinten (koreanisch "%s 수락").
 local VERB_KEYS = { "Accept: %s", "Turn in: %s", "Collect: %s", "Train: %s", "Abandon: %s", "Use: %s",
     "Enemies: %s", "Talk to: %s", "Get the flight path: %s", "Go to %s", "Fly to %s", "Travel to %s" }
+-- Leerzeichen und Doppelpunkte am Ende entfernen, ohne UTF-8-Mehrbyte-Zeichen zu zerlegen:
+-- [%s:：]+ als Muster trifft einzelne Bytes und schneidet Mehrbyte-Zeichen entzwei. Deshalb am
+-- Ende wiederholend Leerzeichen, ASCII-Doppelpunkt und die volle Byte-Folge des breiten
+-- Doppelpunkts tilgen, bis sich nichts mehr ändert.
 local function Trim(s)
-    s = s:gsub("^%s+", ""):gsub("[%s:：]+$", "")
+    s = s:gsub("^%s+", "")
+    repeat
+        local vor = s
+        s = s:gsub("%s+$", ""):gsub(":$", "")
+        if s:sub(-3) == "：" then s = s:sub(1, -4) end
+    until s == vor
     return s
 end
+-- Bank-Zeilen ("Bank: einlagern X"): "Bank" in die Verb-Spalte, der Rest ist der Text. Sonst stünde die lange
+-- Item-Liste ohne Verb eingerückt da (Bericht 2026-12-06).
+local BANK_KEYS = { "Bank: deposit %s", "Bank: withdraw %s" }
+local function SplitBank(text)
+    for _, key in ipairs(BANK_KEYS) do
+        local prefix = ns.L[key]:match("^(.-)%%s") or ""
+        -- Doppelpunkt ASCII oder chinesisch breit ("银行：存放 %s")
+        local verb, rest = prefix:match("^(.-):%s*(.*)$")
+        if not verb then verb, rest = prefix:match("^(.-)：%s*(.*)$") end
+        if verb and verb ~= "" and text:sub(1, #prefix) == prefix then
+            local object = Trim(rest)
+            return Trim(verb), (object ~= "" and (object .. " ") or "") .. text:sub(#prefix + 1)
+        end
+    end
+    return nil
+end
+
 local function SplitVerb(text)
     if not text then return nil, text end
+    local bank, rest = SplitBank(text)
+    if bank then return bank, rest end
     for _, key in ipairs(VERB_KEYS) do
         local prefix, suffix = ns.L[key]:match("^(.-)%%s(.*)$")
         if prefix and prefix ~= "" and text:sub(1, #prefix) == prefix then
@@ -95,14 +123,28 @@ local function SplitVerb(text)
     end
     return nil, text
 end
+ns.PanelSplitVerb = SplitVerb -- für die Tests
+ns.Trim = Trim -- für die Tests
 
 local Clock, Meters = ns.Clock, ns.Meters
 
 local function Speed() return ns.RunSpeed() end -- im Kampf geschuetzt, siehe Kit
 
 -- Farbcodes aus den Tokens: Ziel (Person, Ort) im Akzent, Gegner in "bad", Stockwerk in "warn"
-local HEX_ACCENT, HEX_BAD, HEX_WARN, HEX_MUTED = ns.Hex(A1), ns.Hex(C.bad), ns.Hex(C.warn), ns.Hex(C.text3)
+local HEX_ACCENT, HEX_BAD, HEX_WARN = ns.Hex(A1), ns.Hex(C.bad), ns.Hex(C.warn)
+local HEX_INK = ns.Hex(C.text)
 local function Colored(hex, text) return "|cff" .. hex .. text .. "|r" end
+
+-- Vergleichstext ohne Farb- und Symbolcodes, Satzzeichen und Groß/klein: "Fly to Loch Modan" unter
+-- "Fly to | Loch Modan" ist dieselbe Aussage und braucht keine eigene Zeile
+local function Plain(s)
+    if not s then return "" end
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|T.-|t", ""):gsub("[%p%s]+", " ")
+    return s:lower():gsub("^ ", ""):gsub(" $", "")
+end
+
+-- Hinweis unter dem Schritt: höchstens TIP_LINES Zeilen, der ganze Text im Tooltip
+local TIP_LINES = 2
 
 -- Weich gleitender Wert (für Balken und die Glutmarke)
 local function Approach(current, target, dt)
@@ -202,12 +244,11 @@ end
 ns.PANEL_BUTTONS = {
     { key = "back", group = "step", glyph = "left", name = "One step back", desc = "Go back to the previous step." },
     { key = "skip", group = "step", glyph = "right", name = "Skip step", desc = "Mark the current step as done and move on." },
+    { key = "pause", group = "step", glyph = "pause", name = "Pause guide", desc = "No automation, arrow or map pins until you resume. Your progress still counts." },
     { key = "route", group = "route", glyph = "list", name = "Choose route", desc = "Pick another route, or let Ultima choose one for your level." },
     { key = "dungeon", group = "route", glyph = "dungeon", name = "Prepare a dungeon", desc = "Collect every quest for one dungeon, then back to your route." },
     { key = "navi", group = "route", glyph = "goto", name = "Travel to a zone", desc = "Navigation to any zone, with flights, boats and zeppelins of your faction." },
-    { key = "arrow", group = "tools", glyph = "compass", name = "Arrow on or off", desc = "Show or hide the navigation arrow." },
     { key = "options", group = "tools", glyph = "settings", name = "Options", desc = "All settings, sorted by topic." },
-    { key = "help", group = "tools", glyph = "help", name = "Help", desc = "Opens the welcome guide with all buttons again." },
     { key = "fold", group = "view", glyph = "minus", name = "Expand or collapse steps", desc = "Show only the header, or all steps." },
 }
 
@@ -324,6 +365,7 @@ local function FillRow(row, index, ref, entry, y, waypoint, width)
     if a[1] == "accept" or a[1] == "turnin" or entry.noHint then hint = nil end
     -- von der Automatik ausgenommen (PvP, Eskorte): sagen, dass du selbst klicken musst
     if a.na and ns.db.autoQuest then hint = ns.L["By hand: the automation leaves this quest to you."] end
+    if hint and Plain(hint) == Plain(text) then hint = nil end
     local done
     if a[1] == "goto" then
         done = P.Done(a)
@@ -361,6 +403,7 @@ local function FillRow(row, index, ref, entry, y, waypoint, width)
 
     -- Der Schrittsatz: groß in der Anzeigeschrift, ohne Verb-Spalte. Erledigtes tritt zurück.
     local step = entry.first and not done
+    row.kind, row.big = ref.kind, step and true or false
     local x
     -- Symbol der Handlung (Annehmen, Abgeben, Töten, Sammeln, Reisen ...) vor jeder Zeile
     row.icon:SetTexture(ns.TEX .. "ulx-glyph-" .. (GLYPH[a[1]] or "goto"))
@@ -479,33 +522,80 @@ local function FillRow(row, index, ref, entry, y, waypoint, width)
 end
 
 -------------------------------------------------------------------------------
--- Reise: Etappen mit Marken (erledigt grün, aktuell hell, später gedämpft) an einer Haarlinie
+-- Ein Ziel, ein Block: die Etappe, zu der der Pfeil gerade führt, steht groß (mit Entfernung und Zeit
+-- rechts wie eine Routenzeile); die übrigen Etappen klein darunter als Kette. Erledigte Etappen fallen weg.
 -------------------------------------------------------------------------------
+local function LegGlyph(leg)
+    if leg.kind == "ride" then
+        return leg.icon == "fly" and "fly" or leg.icon == "home" and "home" or "ship"
+    end
+    return "goto"
+end
+
+-- Ruhestein-Etappe: Ruhestein-Symbol, darüber legt PlaceHearth den Knopf, der ihn benutzt
+local function SetLegMark(mark, glyph, color, size)
+    if glyph == "home" and S.ItemCount(HEARTHSTONE) > 0 then
+        mark:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(HEARTHSTONE))
+            or (GetItemIcon and GetItemIcon(HEARTHSTONE)) or "Interface/Icons/INV_Misc_Rune_01")
+        mark:SetSize(ITEM_ICON, ITEM_ICON)
+        local tint = ns.Theme.color.iconTint
+        mark:SetVertexColor(tint[1], tint[2], tint[3])
+        mark:SetDesaturated(HearthCooling() and true or false)
+        hearthRegion = hearthRegion or mark
+    else
+        mark:SetTexture(ns.TEX .. "ulx-glyph-" .. glyph)
+        mark:SetSize(size, size)
+        mark:SetDesaturated(false)
+        Paint(mark, color)
+    end
+end
+
 local function GetLeg(i)
     if legs[i] then return legs[i] end
     local leg = CreateFrame("Frame", nil, panel.travel)
-    leg:SetHeight(28)
+    leg:SetHeight(20)
     leg.mark = leg:CreateTexture(nil, "ARTWORK")
-    leg.mark:SetTexture(ns.TEX .. "ulx-glyph-goto")
-    leg.mark:SetSize(12, 12)
-    leg.mark:SetPoint("TOPLEFT", 0, -2)
-    leg.line = Hairline(leg, "BORDER")
-    leg.line:SetWidth(1)
-    leg.line:SetPoint("TOP", leg.mark, "BOTTOM", 0, -3)
-    -- endet 3 px über der Marke der nächsten Etappe (Etappenhöhe = Zeilenabstand, siehe RenderTravel)
-    leg.line:SetPoint("BOTTOM", leg, "BOTTOM", 0, 1)
-    leg.text = Label(leg, SZ.body, C.text, "Medium")
-    leg.text:SetPoint("TOPLEFT", leg, "TOPLEFT", 18, 0)
-    leg.sub = Label(leg, SZ.small, C.text2, "Medium")
-    leg.sub:SetPoint("TOPLEFT", leg.text, "BOTTOMLEFT", 0, -2)
+    leg.mark:SetPoint("TOPLEFT", 2, -1)
+    leg.text = Label(leg, SZ.small, C.text2, "Medium")
+    leg.text:SetPoint("TOPLEFT", leg, "TOPLEFT", STEP_ICON + 4, 0)
     legs[i] = leg
     return leg
 end
 
-local function RenderTravel(plan, y, width)
-    if not plan then
+-- Die große Zeile des Blocks (einmal angelegt): Symbol, Satz, Unterzeile, Entfernung und Zeit
+local function GetLegNow()
+    if panel.legNow then return panel.legNow end
+    local f = CreateFrame("Frame", nil, panel.travel)
+    f.mark = f:CreateTexture(nil, "ARTWORK")
+    f.mark:SetPoint("TOPLEFT", 0, -3)
+    f.text = Label(f, SZ.display, C.text, "Bold")
+    f.text:SetWordWrap(true)
+    f.text:SetPoint("TOPLEFT", STEP_ICON + 4, 0)
+    f.sub = Label(f, SZ.small, C.text2, "Medium")
+    f.sub:SetPoint("TOPLEFT", f.text, "BOTTOMLEFT", 0, -3)
+    f.dist = Label(f, SZ.display, C.text, "Bold")
+    f.dist:SetJustifyH("RIGHT")
+    f.dist:SetPoint("TOPRIGHT", 0, 0)
+    f.time = Label(f, SZ.small, C.text3, "Medium")
+    f.time:SetJustifyH("RIGHT")
+    f.time:SetPoint("TOPRIGHT", f.dist, "BOTTOMRIGHT", 0, -2)
+    panel.legNow = f
+    return f
+end
+
+-- plan: Etappen; header (optional): Kopfzeile statt "JETZT" (Reise zu einer Zone).
+-- Liefert neues y und, ob eine Etappe offen ist (dann führt der Pfeil zu ihr, nicht zur Routenzeile).
+local function RenderTravel(plan, y, width, header)
+    -- offene Etappen; die Schlussetappe "Weiter zum Ziel in X" nennt ohne Zonenreise nur, was die
+    -- Routenzeilen darunter ohnehin zeigen: weglassen
+    local open = {}
+    for i, leg in ipairs(plan or {}) do
+        local final = i == #plan and leg.kind == "info" and i > 1
+        if not leg.done and not (final and not header) then open[#open + 1] = leg end
+    end
+    if #open == 0 then
         panel.travel:Hide()
-        return y
+        return y, false
     end
     Rule(y)
     y = y - 10
@@ -514,49 +604,54 @@ local function RenderTravel(plan, y, width)
     panel.travel:SetWidth(width)
     panel.travelLabel:ClearAllPoints()
     panel.travelLabel:SetPoint("TOPLEFT", 0, 0)
-    local inner = -20
-    local current = true
-    for i, leg in ipairs(plan) do
-        local row = GetLeg(i)
-        local legGlyph = leg.done and "check" or (leg.kind == "ride" and (leg.icon == "fly" and "fly" or leg.icon == "home" and "home" or "ship")) or "goto"
-        -- Ruhestein-Etappe: Ruhestein-Symbol, darüber der Knopf, der ihn benutzt (PlaceHearth)
-        if legGlyph == "home" and S.ItemCount(HEARTHSTONE) > 0 then
-            row.mark:SetTexture((C_Item and C_Item.GetItemIconByID and C_Item.GetItemIconByID(HEARTHSTONE))
-                or (GetItemIcon and GetItemIcon(HEARTHSTONE)) or "Interface/Icons/INV_Misc_Rune_01")
-            row.mark:SetSize(ITEM_ICON, ITEM_ICON)
-            row.mark:SetVertexColor(1, 1, 1)
-            row.mark:SetDesaturated(HearthCooling() and true or false)
-            hearthRegion = hearthRegion or row.mark
-        else
-            row.mark:SetTexture(ns.TEX .. "ulx-glyph-" .. legGlyph)
-            row.mark:SetSize(12, 12)
-            row.mark:SetDesaturated(false)
-            Paint(row.mark, leg.done and C.ok or (current and C.text or C.text3))
-        end
-        row.text:SetText(leg.text)
-        ns.Fit(row.text, width - 18, 10)
-        Paint(row.text, leg.done and C.text3 or C.text)
-        local sub = leg.sub
-        if leg.kind == "goto" and not leg.done and leg.point then
-            local d = S.Distance(leg.point)
-            if d then sub = (sub and (sub .. ", ") or "") .. Meters(d) .. ", " .. Clock(d / Speed()) end
-        end
-        row.sub:SetText(sub or "")
-        ns.Fit(row.sub, width - 18, 9)
-        row.line:SetShown(i < #plan)
+    panel.travelLabel:SetText(header or ns.L["NOW"])
+    ns.Fit(panel.travelLabel, width, 9)
+
+    -- groß: die aktuelle Etappe
+    local now, leg = GetLegNow(), open[1]
+    SetLegMark(now.mark, LegGlyph(leg), C.text, 16)
+    local d = leg.kind == "goto" and leg.point and S.Distance(leg.point)
+    local textRight = 0
+    if d then
+        now.dist:SetText(Meters(d))
+        ns.Fit(now.dist, FIG_W, 14)
+        now.time:SetText(Clock(d / Speed()))
+        now.dist:Show()
+        now.time:Show()
+        textRight = FIG_W
+    else
+        now.dist:Hide()
+        now.time:Hide()
+    end
+    now.text:SetWidth(width - STEP_ICON - 4 - textRight)
+    now.text:SetText(leg.text or "")
+    now.sub:SetWidth(width - STEP_ICON - 4 - textRight)
+    now.sub:SetText(leg.sub or "")
+    now.sub:SetShown(leg.sub ~= nil and leg.sub ~= "")
+    local nowH = now.text:GetStringHeight() + (now.sub:IsShown() and (now.sub:GetStringHeight() + 3) or 0)
+    nowH = math.max(d and 40 or 20, nowH)
+    now:ClearAllPoints()
+    now:SetPoint("TOPLEFT", panel.travel, "TOPLEFT", 0, -20)
+    now:SetSize(width, nowH)
+    now:Show()
+    local inner = -20 - nowH - 8
+
+    -- klein: die Etappen danach
+    for i = 2, #open do
+        local row = GetLeg(i - 1)
+        SetLegMark(row.mark, LegGlyph(open[i]), C.text3, 12)
+        row.text:SetText(open[i].text or "")
+        ns.Fit(row.text, width - STEP_ICON - 4, 9)
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", panel.travel, "TOPLEFT", 0, inner)
         row:SetWidth(width)
-        local stepH = (sub and sub ~= "") and 38 or 26
-        row:SetHeight(stepH)
         row:Show()
-        inner = inner - stepH
-        if not leg.done then current = false end
+        inner = inner - 20
     end
-    for i = #plan + 1, #legs do legs[i]:Hide() end
+    for i = #open, #legs do legs[i]:Hide() end
     panel.travel:SetHeight(-inner)
     panel.travel:Show()
-    return y - (-inner) - 6
+    return y - (-inner) - 4, true
 end
 
 -------------------------------------------------------------------------------
@@ -705,7 +800,16 @@ local function RenderHeader(view)
         panel.routeTarget = total > 1 and (at - 1) / (total - 1) or 0
         panel.railTotal, panel.railAt = total, at
     else
-        panel.sub:SetText(ns.L["Route button: picks one for your level"])
+        -- leerer Zustand mit Grund: Routen-Daten fehlen, laden noch, oder keine Route gewählt
+        local hint
+        if ns.routeError then
+            hint = ns.F("Route data not loaded: %s", ns.routeError)
+        elseif not ns.routes or not ns.questsReady then
+            hint = ns.L["Loading quest data ..."]
+        else
+            hint = ns.L["Route button: picks one for your level"]
+        end
+        panel.sub:SetText(hint)
         ns.Fit(panel.sub, HEAD_W, 9)
         panel.routeTarget = 0
         panel.railTotal, panel.railAt = nil, nil
@@ -715,9 +819,17 @@ local function RenderHeader(view)
     if max > 0 then
         panel.xpTarget = xp / max
         panel.restTarget = math.min(xp + rested, max) / max
-        local missing = max - xp
-        panel.xpLeft:SetText(ns.F("%d %%, %s XP to go", math.floor(xp / max * 100),
-            BreakUpLargeNumbers and BreakUpLargeNumbers(missing) or tostring(missing)))
+        local now = GetTime()
+        local rate, remaining = ns.XPRate.Rate(now, xp, max)
+        local pct = math.floor(xp / max * 100)
+        if rate then
+            -- Rate und Restzeit erst nach 2 Min Messung (State.lua XPRate), nie geschätzt
+            panel.xpLeft:SetText(ns.F("%d %%, %s · %s", pct, ns.XPRate.Text(rate), ns.F("%d min", math.ceil(remaining / 60))))
+        else
+            local missing = max - xp
+            panel.xpLeft:SetText(ns.F("%d %%, %s XP to go", pct,
+                BreakUpLargeNumbers and BreakUpLargeNumbers(missing) or tostring(missing)))
+        end
         panel.xpRight:SetText(rested > 0 and ns.F("Rested %d %%", math.floor(rested / max * 100 + 0.5)) or "")
     else
         panel.xpTarget, panel.restTarget = 1, 1
@@ -822,29 +934,63 @@ local function Render(view)
     panel.nextText:Hide()
     panel.tip:Hide()
 
-    if route and not collapsed then
+    local paused = ns.Paused()
+    if route and not collapsed and not paused then
         local player = S.Player()
         local waypoint = R.Waypoint(view)
         local plan = ns.Travel.Plan(waypoint)
         -- Reise zu einer Zone: Zeile mit dem Ziel vor den Etappen (beenden über die Routenwahl oder /ultima reise aus)
         local trip = ns.Zones.Active()
+        local header
         if trip then
-            local tripLegs = { { kind = "info", text = ns.F("Travelling to %s", ns.Zones.Name(trip)) } }
+            header = ns.F("Travelling to %s", ns.Zones.Name(trip))
+            local tripLegs = { { kind = "info", text = header } }
             for _, leg in ipairs(plan or {}) do tripLegs[#tripLegs + 1] = leg end
+            -- ohne Plan (zu Fuß am schnellsten): trotzdem sagen, wie es weitergeht, statt nur die Zielzeile
+            if not plan then
+                tripLegs[2] = { kind = "info", icon = "goto",
+                    text = ns.F("Continue to your destination in %s", ns.Zones.Name(trip)) }
+            end
             plan = tripLegs
         end
         panel.travelPlan = plan
-        y = RenderTravel(plan, y, width)
+        -- die Kopfzeile der Zonenreise steht als Bezeichnung über dem Block, nicht als eigene Etappe
+        local travelling
+        y, travelling = RenderTravel(trip and { select(2, unpack(plan)) } or plan, y, width, header)
+        -- Etappe offen: der Pfeil führt zu ihr, die Routenzeilen sind das spätere Ziel (klein, ohne Zahlen)
+        local rowWaypoint = not travelling and waypoint or nil
 
-        -- Jetzt: Schrittsatz und Handlungen
-        Rule(y)
-        y = y - 10
+        -- Zonenreise: die Route ruht bis zur Ankunft, eine Zeile sagt das statt eines zweiten Ziels
+        if trip then
+            panel.tip:ClearAllPoints()
+            panel.tip:SetPoint("TOPLEFT", LEFT, y - 2)
+            panel.tip:SetText(ns.L["Your route continues after you arrive."])
+            panel.tip:Show()
+            y = y - panel.tip:GetStringHeight() - 12
+        end
+
+        -- Jetzt: Schrittsatz und Handlungen (unter einer offenen Etappe ohne eigene Bezeichnung)
+        if not travelling then
+            Rule(y)
+            y = y - 10
+        end
+        panel.heroLabel:SetShown(not travelling)
         panel.heroLabel:ClearAllPoints()
         panel.heroLabel:SetPoint("TOPLEFT", 0, 0)
-        local inner = -22
-        local firstOpen = false
+        local inner = travelling and 0 or -22
+        local firstOpen = travelling -- unter einer Etappe kein zweiter großer Satz
         local goalShown = {}
-        for _, ref in ipairs(R.Shown(view)) do
+        -- Nebenbei-Schritte (erledigt mit einem späteren Schritt) ans Ende: oben steht, wohin der Pfeil führt
+        local refs, along = {}, {}
+        for _, ref in ipairs(trip and {} or R.Shown(view)) do
+            if ref.kind == "with" then along[#along + 1] = ref else refs[#refs + 1] = ref end
+        end
+        local firstAlong = #refs + 1
+        for _, ref in ipairs(along) do refs[#refs + 1] = ref end
+        panel.withLabel:Hide()
+        local labelDue = false -- Überschrift vor der ersten gezeigten Zeile eines Nebenbei-Schritts
+        for refIndex, ref in ipairs(refs) do
+            if refIndex == firstAlong and firstAlong > 1 then labelDue = true end
             -- Wegpunkt und Ansprechpartner gehören zusammen: "Gehe zu <NPC>" statt "Gehe zu <Zone>" plus
             -- einer eigenen Zeile "Ansprechen". Das spart eine Zeile und sagt, wen du suchst.
             local actions = P.Actions(ref.route.s[ref.si], player)
@@ -915,10 +1061,11 @@ local function Render(view)
                         text = nil
                     elseif entry.a[1] == "goto" and not entry.a.t then
                         -- der NPC dieses Wegpunkts, nicht der erste des Schritts (zwei NPCs, zwei Orte)
-                        entry.text = ns.F("Go to %s", Colored(HEX_ACCENT, ns.NPC(R.GotoNpc(actions, entry) or npc)))
+                        entry.text = ns.F("Go to %s", Colored(entry.a == rowWaypoint and HEX_ACCENT or HEX_INK,
+                            ns.NPC(R.GotoNpc(actions, entry) or npc)))
                     end
                 elseif object and entry.a[1] == "goto" and not entry.a.t then
-                    entry.text = ns.F("Go to %s", Colored(HEX_ACCENT, object))
+                    entry.text = ns.F("Go to %s", Colored(entry.a == rowWaypoint and HEX_ACCENT or HEX_INK, object))
                 elseif stepText and entry == shownGoto and not mobs[1] and not object then
                     -- NPC hat Vorrang (Zweig davor), ebenso Objekt und Jagdgebiet
                     entry.text = stepText
@@ -939,12 +1086,19 @@ local function Render(view)
                 end
                 if text and count < MAX_ROWS then
                     count = count + 1
-                    if not firstOpen and (P.BLOCKING[entry.a[1]] or entry.a[1] == "goto")
+                    if labelDue then
+                        labelDue = false
+                        panel.withLabel:ClearAllPoints()
+                        panel.withLabel:SetPoint("TOPLEFT", 0, inner - 2)
+                        panel.withLabel:Show()
+                        inner = inner - 22
+                    end
+                    if not firstOpen and ref.kind ~= "with" and (P.BLOCKING[entry.a[1]] or entry.a[1] == "goto")
                         and not P.Done(entry.a, { routeId = ref.route.id, si = ref.si, ai = entry.i }) then
                         firstOpen = true
                         entry.first = true
                     end
-                    inner = inner - FillRow(GetRow(count), count, ref, entry, inner, waypoint, width) - 10
+                    inner = inner - FillRow(GetRow(count), count, ref, entry, inner, rowWaypoint, width) - 10
                 end
             end
         end
@@ -976,7 +1130,7 @@ local function Render(view)
         -- Alle Hinweise des Schritts (höchstens hintCount), nicht nur der erste: "Klicke das Objekt an" steht
         -- oft erst an zweiter Stelle. Hinweise mit einem anklickbaren Objekt zuerst.
         local tipText
-        local mainHints = main and P.Hints(main, S.Player()) or {}
+        local mainHints = (main and not trip) and P.Hints(main, S.Player()) or {}
         if #mainHints > 0 and ns.db.hints then
             local first, rest = {}, {}
             for _, h in ipairs(mainHints) do
@@ -987,16 +1141,24 @@ local function Render(view)
             for i = 1, math.min(ns.db.hintCount, #first) do lines[i] = T.Render(first[i]) end
             if #lines > 0 then tipText = table.concat(lines, "\n") end
         end
+        if trip then absent = nil end
         if absent then tipText = (tipText and (tipText .. "\n") or "") .. absent end
+        panel.tipHit:Hide()
         if tipText then
             panel.tip:ClearAllPoints()
             panel.tip:SetPoint("TOPLEFT", LEFT, y)
             panel.tip:SetText(tipText)
             panel.tip:Show()
+            -- gekürzt: der ganze Text beim Darüberfahren
+            panel.tipHit.full = tipText
+            panel.tipHit:ClearAllPoints()
+            panel.tipHit:SetPoint("TOPLEFT", panel.tip, "TOPLEFT")
+            panel.tipHit:SetSize(CW, panel.tip:GetStringHeight())
+            panel.tipHit:SetShown(panel.tip.IsTruncated and panel.tip:IsTruncated() or false)
             y = y - panel.tip:GetStringHeight() - 12
         end
 
-        local nextSi = ns.db.showNext and NextMain(view, player) or nil
+        local nextSi = ns.db.showNext and not trip and NextMain(view, player) or nil
         if nextSi then
             local lines = {}
             for _, e in ipairs(P.Actions(route.s[nextSi], player)) do
@@ -1021,6 +1183,15 @@ local function Render(view)
         end
     else
         panel.travel:Hide()
+        panel.tipHit:Hide()
+        -- Pause: eine Zeile statt der Schritte, Fortsetzen über denselben Knopf
+        if paused and not collapsed then
+            panel.tip:ClearAllPoints()
+            panel.tip:SetPoint("TOPLEFT", LEFT, y - 2)
+            panel.tip:SetText(ns.L["Paused. No automation, arrow or map pins until you resume."])
+            panel.tip:Show()
+            y = y - panel.tip:GetStringHeight() - 12
+        end
     end
     for i = count + 1, #rows do rows[i]:Hide() end
     for i = ruleCount + 1, #rules do rules[i]:Hide() end
@@ -1047,34 +1218,77 @@ ns.On("VIEW", function(view)
 end)
 
 -------------------------------------------------------------------------------
--- Routenwahl: Aufklapp-Liste über dem Routen-Knopf (die Dungeon-Vorbereitung hat ein eigenes Fenster,
--- UI/Dungeons.lua). Schließt bei Klick daneben und mit Escape.
+-- Routenwahl: eigenes Fenster neben dem Ultima-Fenster, aufgebaut wie Dungeon-Vorbereitung und Navi (Kopf,
+-- Abschnitt, Zeilen). Schließt bei Klick daneben und mit Escape.
 --   Eintrag: text, right (Zahl rechts), current (gewählt), muted (erledigt), fn (Klick), keep (Liste bleibt
---   offen), tip (Tooltip füllen), gap (Abstand danach)
+--   offen), tip (Tooltip füllen), gap (Abstand danach), section (Abschnittsüberschrift davor)
 -------------------------------------------------------------------------------
+local PICK_PAD, PICK_HEAD, PICK_ROW, PICK_SECTION = 16, 72, 28, 30
 local function ShowList(anchor, entries)
     if not picker then
         picker = CreateFrame("Frame", "UltimaRoutePicker", panel)
         picker:SetFrameStrata("DIALOG")
         picker:SetClampedToScreen(true) -- nie über den Bildschirmrand
+        picker:EnableMouse(true)
         ns.Round(picker, "shadow", 24, { 0, 0, 0, 0.6 }, "BACKGROUND", -1, 14)
         ns.Round(picker, "round", TH.radius.panel, C.panel, "BACKGROUND")
-        ns.Round(picker, "ring", TH.radius.panel, C.cardBorder, "BORDER")
-        picker.buttons = {}
-        ns.CloseOnClickOutside(picker, function()
-            return { panel.buttonByKey and panel.buttonByKey.route, ns.MinimapButton and ns.MinimapButton() }
-        end)
+        local edge = picker:CreateTexture(nil, "BORDER")
+        edge:SetTexture(ns.WHITE)
+        edge:SetHeight(1)
+        edge:SetPoint("TOPLEFT", TH.radius.panel, -1)
+        edge:SetPoint("TOPRIGHT", -TH.radius.panel, -1)
+        Paint(edge, TH.color.neutral, 0.06)
+        -- Kopf wie Dungeon-Vorbereitung und Navi: Titel, darunter in einem Satz, was das Fenster tut
+        picker.title = Label(picker, SZ.figure, C.text, "Bold")
+        picker.title:SetPoint("TOPLEFT", PICK_PAD, -14)
+        picker.title:SetText(ns.L["Choose route"])
+        ns.Fit(picker.title, WIDTH - 2 * PICK_PAD, 14)
+        picker.sub = Label(picker, SZ.small, C.text2, "Medium")
+        picker.sub:SetPoint("TOPLEFT", PICK_PAD, -48)
+        picker.sub:SetText(ns.L["Pick another route, or let Ultima choose one for your level."])
+        ns.Fit(picker.sub, WIDTH - 2 * PICK_PAD, 10)
+        picker.buttons, picker.sections = {}, {}
+        ns.CloseOnClickOutside(picker, function() return ns.Where.Inside("route") end)
+        ns.Where.Attach(picker, "route") -- zuletzt benutztes Fenster (Mittelklick Minimap)
         if UISpecialFrames then table.insert(UISpecialFrames, "UltimaRoutePicker") end -- Escape schließt
     end
     for _, b in ipairs(picker.buttons) do b:Hide() end
-    local y = -8
+    for _, s in ipairs(picker.sections) do s.label:Hide() s.rule:Hide() end
+    local rowW = WIDTH - 2 * PICK_PAD
+    local y, sectionCount = -PICK_HEAD, 0
     for i, entry in ipairs(entries) do
+        if entry.section then
+            sectionCount = sectionCount + 1
+            local s = picker.sections[sectionCount]
+            if not s then
+                s = { label = Label(picker, SZ.small, C.text3, "Medium"), rule = Hairline(picker, "BORDER") }
+                s.rule:SetHeight(1)
+                picker.sections[sectionCount] = s
+            end
+            s.label:SetText(entry.section)
+            ns.Fit(s.label, rowW, 10)
+            s.label:ClearAllPoints()
+            s.label:SetPoint("TOPLEFT", PICK_PAD, y - 8)
+            s.rule:ClearAllPoints()
+            s.rule:SetPoint("TOPLEFT", PICK_PAD, y - PICK_SECTION + 6)
+            s.rule:SetPoint("TOPRIGHT", -PICK_PAD, y - PICK_SECTION + 6)
+            s.label:Show()
+            s.rule:Show()
+            y = y - PICK_SECTION
+        end
         local b = picker.buttons[i]
         if not b then
             b = CreateFrame("Button", nil, picker)
-            b:SetSize(WIDTH - 16, 26)
+            b:SetSize(rowW, PICK_ROW - 2)
             b.hl = ns.Round(b, "round", TH.radius.control, C.card, "BACKGROUND")
             b.hl:SetShown(false)
+            -- Glutmarke links: die laufende Route (Akzent nur für "jetzt")
+            b.ember = b:CreateTexture(nil, "ARTWORK")
+            b.ember:SetTexture(ns.WHITE)
+            b.ember:SetSize(3, 14)
+            b.ember:SetPoint("LEFT", 0, 0)
+            Paint(b.ember, A1)
+            b.ember:Hide()
             b.label = Label(b, SZ.body, C.text2, "Medium")
             b.label:SetPoint("LEFT", 10, 0)
             b.right = Label(b, SZ.small, C.text3, "Bold")
@@ -1097,26 +1311,28 @@ local function ShowList(anchor, entries)
         b.isCurrent = entry.current
         b.tip = entry.tip
         b.hl:SetShown(entry.current and true or false)
+        b.ember:SetShown(entry.current and true or false)
         Paint(b.label, entry.current and C.text or (entry.muted and C.text3 or C.text2))
         b.label:SetText(entry.text)
         b.right:SetText(entry.right or "")
         local rightW = entry.right and (ns.TextWidth(b.right) + 16) or 0
-        ns.Fit(b.label, WIDTH - 40 - rightW, 10)
+        ns.Fit(b.label, rowW - 20 - rightW, 10)
         b:SetScript("OnClick", function()
             if not entry.keep then picker:Hide() end
             entry.fn()
             ns.RequestUpdate()
         end)
         b:ClearAllPoints()
-        b:SetPoint("TOPLEFT", 8, y)
+        b:SetPoint("TOPLEFT", PICK_PAD, y)
         b:Show()
-        y = y - 26
+        y = y - PICK_ROW
         if entry.gap then y = y - 8 end
     end
-    picker:SetSize(WIDTH, -y + 8)
-    picker:ClearAllPoints()
-    picker:SetPoint("BOTTOMRIGHT", anchor, "TOPRIGHT", 0, 8)
+    picker:SetSize(WIDTH, -y + PICK_PAD - 4)
+    picker.anchor = anchor
+    ns.Where.PlaceBeside(picker)
     picker:Show()
+    ns.Where.Opened("route")
 end
 
 local function TogglePicker(anchor)
@@ -1131,12 +1347,10 @@ local function TogglePicker(anchor)
     if R.IsBonus(route) and back then
         entries[#entries + 1] = { text = ns.F("Back to %s", R.DisplayName(back)), fn = function() R.EndBonus() end }
     end
-    entries[#entries + 1] = { text = ns.L["Prepare a dungeon"], fn = function() ns.ToggleDungeonPicker() end }
     local trip = ns.Zones.Active()
     if trip then
         entries[#entries + 1] = { text = ns.F("Stop travel to %s", ns.Zones.Name(trip)), fn = function() ns.Zones.Stop() end }
     end
-    entries[#entries + 1] = { text = ns.L["Travel to a zone"], fn = function() ns.ToggleNavi() end }
     entries[#entries + 1] = { text = ns.L["Automatic for your level"], fn = function() R.AutoSelect(true) end }
     entries[#entries + 1] = { text = (ns.db.routeKind == "dungeonroute" and ns.L["Dungeon routes: on"] or ns.L["Dungeon routes: off"]),
         gap = true,
@@ -1145,14 +1359,16 @@ local function TogglePicker(anchor)
             R.AutoSelect(true)
         end }
     -- nur Routen des gewählten Typs (Schalter "Dungeon-Routen" darüber, Optionen, Willkommensfenster): sonst
-    -- stünde jede Route zweimal da, einmal ohne und einmal mit Dungeons
+    -- stünde jede Route zweimal da, einmal ohne und einmal mit Dungeons. Kein Etikett je Zeile: der Schalter
+    -- darüber sagt schon, welche Art gelistet ist
     local current = ns.cdb.route
     local kind = ns.db.routeKind == "dungeonroute" and "dungeonroute" or "route"
+    local section = ns.F("Available at level %d", player.level)
     for _, r in ipairs(R.Candidates(player, kind)) do
         if r.hi >= player.level - 1 and r.lo <= player.level + 3 then
-            local tags = (kind == "dungeonroute" and "  " .. Colored(HEX_MUTED, ns.L["Dungeon"]) or "")
-            entries[#entries + 1] = { text = r.n .. tags, current = current == r.id,
-                fn = function() R.Load(r.id) end }
+            entries[#entries + 1] = { text = r.n, current = current == r.id, section = section,
+                fn = function() R.Load(r.id, true) end }
+            section = nil
         end
     end
     ShowList(anchor, entries)
@@ -1167,6 +1383,26 @@ local function PanelReady()
     panel:Show()
     return true
 end
+-- Pause-Knopf: Symbol und Tooltip folgen dem Zustand, Pfeil und Panel zeichnen neu
+function ns.ApplyPause()
+    local b = panel and panel.buttonByKey and panel.buttonByKey.pause
+    if b then
+        local paused = ns.Paused()
+        b:SetGlyph(paused and "play" or "pause")
+        if b.SetActive then b:SetActive(paused) end
+        b:SetTip(paused and ns.L["Resume guide"] or ns.L["Pause guide"],
+            ns.L["No automation, arrow or map pins until you resume. Your progress still counts."])
+    end
+    if ns.ApplyArrow then ns.ApplyArrow() end
+end
+
+function ns.TogglePause()
+    if not ns.cdb then return end
+    ns.cdb.paused = not ns.cdb.paused
+    ns.ApplyPause()
+    ns.RequestUpdate()
+end
+
 ns.ToggleRoutePicker = function() if PanelReady() then TogglePicker(panel.listButton) end end
 ns.HideRoutePicker = function() if picker then picker:Hide() end end
 
@@ -1284,11 +1520,27 @@ local function Build()
     panel.hero = CreateFrame("Frame", nil, panel)
     panel.heroLabel = Label(panel.hero, SZ.small, C.text3, "Medium")
     panel.heroLabel:SetText(ns.L["NOW"])
+    -- Überschrift der Nebenbei-Schritte ("erledigt mit"): unter dem Hauptschritt, gedämpft wie "Jetzt"
+    panel.withLabel = Label(panel.hero, SZ.small, C.text3, "Medium")
+    panel.withLabel:SetText(ns.L["ALONG THE WAY"])
+    panel.withLabel:Hide()
+    panel.rows = rows
     panel.heroFade = ns.FadeIn(panel.hero, TH.motion.base)
 
     panel.tip = Label(panel, SZ.small, C.text2, "Medium")
     panel.tip:SetWidth(CW)
     panel.tip:SetWordWrap(true)
+    if panel.tip.SetMaxLines then panel.tip:SetMaxLines(TIP_LINES) end
+    panel.tipHit = CreateFrame("Frame", nil, panel)
+    panel.tipHit:EnableMouse(true)
+    panel.tipHit:SetScript("OnEnter", function(self)
+        if not self.full then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetText(self.full, C.text2[1], C.text2[2], C.text2[3], 1, true)
+        GameTooltip:Show()
+    end)
+    panel.tipHit:SetScript("OnLeave", GameTooltip_Hide)
+    panel.tipHit:Hide()
     panel.alert = Label(panel, SZ.small, C.text2, "Medium")
     panel.alert:Hide()
     BuildTiles()
@@ -1304,11 +1556,17 @@ local function Build()
     panel.buttons = CreateFrame("Frame", nil, panel)
     panel.buttons:SetSize(CW + 2 * TRAY_INSET, TRAY_H)
     ns.Round(panel.buttons, "round", TH.radius.panel, C.card, "BACKGROUND")
+    -- In der Pause ist die Schrittliste ausgeblendet: Zurück und Überspringen träfen einen unsichtbaren Schritt
+    local function PausedNotice()
+        if not ns.Paused() then return false end
+        print(ns.PREFIX .. ns.L["Paused. No automation, arrow or map pins until you resume."])
+        return true
+    end
     local actions = {
-        back = function() if ns.view then R.Back(ns.view) ns.RequestUpdate() end end,
+        back = function() if ns.view and not PausedNotice() then R.Back(ns.view) ns.RequestUpdate() end end,
         skip = function()
             local view = ns.view
-            if not (view and view.main) then return end
+            if not (view and view.main) or PausedNotice() then return end
             -- Nachholen läuft: die wartende Abgabe zurückstellen statt sie zu überspringen (Audit 2026-11-23)
             if view.catchup and view.catchup.q then R.Postpone(view.main, view.catchup.q) else R.Skip(view.main) end
             ns.RequestUpdate()
@@ -1316,12 +1574,8 @@ local function Build()
         route = function(self) TogglePicker(self) end,
         dungeon = function() ns.ToggleDungeonPicker() end,
         navi = function() ns.ToggleNavi() end,
-        arrow = function(self)
-            ns.ToggleArrow()
-            self:SetActive(ns.db.arrow.shown)
-        end,
         options = function() ns.ToggleOptions() end,
-        help = function() ns.ShowWelcome() end,
+        pause = function() ns.TogglePause() end,
         fold = function(self)
             ns.db.window.collapsed = not ns.db.window.collapsed
             self:SetGlyph(ns.db.window.collapsed and "plus" or "minus")
@@ -1348,13 +1602,27 @@ local function Build()
     end
     panel.listButton = panel.buttonByKey.route
     panel.buttonByKey.fold:SetGlyph(ns.db.window.collapsed and "plus" or "minus")
-    panel.buttonByKey.arrow:SetActive(ns.db.arrow.shown)
+    ns.ApplyPause()
 
     -- Kampf: abdunkeln; Schiene und Zahlen bleiben ruhig stehen
     panel:RegisterEvent("PLAYER_REGEN_DISABLED")
     panel:RegisterEvent("PLAYER_REGEN_ENABLED")
+    -- XP-Gewinne messen die XP-Rate für die XP-Zeile
+    panel:RegisterEvent("PLAYER_XP_UPDATE")
+    panel:RegisterEvent("PLAYER_LEVEL_UP")
     panel:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_XP_UPDATE" or event == "PLAYER_LEVEL_UP" then
+            local xp, max = S.XP()
+            ns.XPRate.Update(GetTime(), xp, max, S.Level())
+            ns.RequestUpdate()
+            return
+        end
         panel.inCombat = event == "PLAYER_REGEN_DISABLED"
+        -- im Kampf verlangtes Ein-/Ausblenden jetzt nachholen
+        if not panel.inCombat and panel.toggleAfterCombat then
+            panel.toggleAfterCombat = false
+            panel:SetShown(not panel:IsShown())
+        end
         -- Kampfbeginn mitten im Ziehen: jetzt noch beenden, einen Moment später ist das Fenster gesperrt
         if panel.inCombat then panel.StopDrag() end
         ns.ApplyPanelAlpha()
@@ -1370,12 +1638,21 @@ local function Build()
 end
 
 ns.On("READY", Build)
+-- Routen-Daten nicht geladen: kein VIEW folgt, darum den leeren Zustand mit Grund neu zeichnen
+ns.On("ROUTE_ERROR", function() if panel then ns.Guard("Panel", Render) end end)
 
 function ns.TogglePanel()
     if not panel then return end
     if InCombatLockdown() then
-        print(ns.WARN .. ns.L["The window can't be shown or hidden in combat."])
+        -- zweimal im Kampf gedrückt hebt sich auf
+        panel.toggleAfterCombat = not panel.toggleAfterCombat
+        if panel.toggleAfterCombat then
+            print(ns.PREFIX .. ns.L["The window will be shown or hidden after combat."])
+        else
+            print(ns.PREFIX .. ns.L["Window change after combat cancelled."])
+        end
         return
     end
+    panel.toggleAfterCombat = false
     panel:SetShown(not panel:IsShown())
 end

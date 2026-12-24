@@ -524,40 +524,15 @@ local function Build()
 
     frame.tiles, frame.sections = {}, {}
     ns.CloseOnClickOutside(frame, function()
-        return { ns.panel and ns.panel.buttonByKey and ns.panel.buttonByKey.dungeon }
+        return ns.Where.Inside("dungeon")
     end)
+    ns.Where.Attach(frame, "dungeon") -- zuletzt benutztes Fenster (Mittelklick Minimap)
     if UISpecialFrames then table.insert(UISpecialFrames, "UltimaDungeonPicker") end -- Escape schließt
     frame.Render = function(force) ns.Guard("Dungeons", Render, force) end
 end
-
--- Neben das Ultima-Fenster, auf die Seite mit mehr Platz, oben bündig mit ihm. Reicht der Platz nach unten
--- nicht (Fenster in der unteren Bildschirmhälfte), rückt die Auswahl nach oben, bis sie ganz zu sehen ist.
--- Ohne sichtbares Fenster in die Bildschirmmitte.
-local MARGIN = 8
 local function Place()
     frame:SetScale(ns.db and ns.db.window and ns.db.window.scale or 1)
-    frame:ClearAllPoints()
-    local panel = ns.panel
-    local x = panel and panel:IsShown() and panel.GetCenter and panel:GetCenter()
-    local top = panel and panel.GetTop and panel:GetTop()
-    if not (x and top) then
-        frame:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
-        return
-    end
-    local pScale, fScale = panel:GetEffectiveScale() or 1, frame:GetEffectiveScale() or 1
-    local screenW = (UIParent:GetWidth() or 0) * (UIParent:GetEffectiveScale() or 1)
-    local screenH = (UIParent:GetHeight() or 0) * (UIParent:GetEffectiveScale() or 1)
-    local topPx = top * pScale
-    local heightPx = (frame:GetHeight() or 0) * fScale
-    local shift = 0
-    if topPx - heightPx < MARGIN then shift = MARGIN - (topPx - heightPx) end
-    if topPx + shift > screenH - MARGIN then shift = math.max(0, screenH - MARGIN - topPx) end
-    local y = shift / fScale
-    if x * pScale > screenW / 2 then
-        frame:SetPoint("TOPRIGHT", panel, "TOPLEFT", -12, y)
-    else
-        frame:SetPoint("TOPLEFT", panel, "TOPRIGHT", 12, y)
-    end
+    ns.Where.PlaceBeside(frame)
 end
 
 function ns.ToggleDungeonPicker()
@@ -569,6 +544,7 @@ function ns.ToggleDungeonPicker()
     frame.Render(true) -- erst die Größe, dann die Lage (sie hängt von der Höhe ab)
     Place()
     frame:Show()
+    ns.Where.Opened("dungeon")
 end
 
 function ns.HideDungeonPicker()

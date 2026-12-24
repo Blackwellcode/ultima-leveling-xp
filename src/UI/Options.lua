@@ -69,20 +69,25 @@ end
 
 local CATEGORIES = {
     { key = "general", label = "General", options = {
-        { type = "header", label = "Size" },
+        { type = "header", label = "Window" },
         { type = "toggle", path = "window.autoScale", label = "Scale automatically",
           hint = "Fits the size to your resolution and UI scale." },
         { type = "step", path = "window.scale", label = "Window scale", min = 0.5, max = 2, step = 0.05, fmt = "x",
           manual = "window.autoScale" },
         { type = "step", path = "window.alpha", label = "Window opacity", min = 0.3, max = 1, step = 0.05, fmt = "pct" },
         { type = "step", path = "window.combatAlpha", label = "Opacity in combat", min = 0.2, max = 1, step = 0.05, fmt = "pct" },
-        { type = "header", label = "Window" },
         { type = "toggle", path = "window.locked", label = "Lock position" },
         { type = "toggle", path = "minimap.hide", label = "Minimap button", invert = true },
         { type = "button", label = "Reset positions", fn = function()
             ns.db.window.point, ns.db.arrow.point = nil, nil
             ns.ApplySettings(true)
         end },
+        { type = "header", label = "Language" },
+        { type = "cycle", path = "lang", label = "Interface language", values = LanguageValues, chosen = "langChosen",
+          -- Fenster tragen ihre Texte vom Aufbau: vollständig erst nach /reload, das sagt die Chatzeile
+          after = function() print(ns.PREFIX .. ns.F("Language: %s. Takes full effect after /reload.", ns.LANG)) end },
+        { type = "note", label = "Route hints and NPC names follow your client language; untranslated parts stay English." },
+        { type = "button", label = "Show the welcome window again", fn = function() ns.ShowWelcome() end },
     } },
     { key = "route", label = "Route", options = {
         { type = "header", label = "Route choice" },
@@ -113,19 +118,13 @@ local CATEGORIES = {
         { type = "toggle", path = "autoFly", label = "Pick the flight destination" },
         { type = "toggle", path = "fastLoot", label = "Loot instantly",
           hint = "With auto loot on, everything is picked up at once." },
+        { type = "toggle", path = "questItems", label = "Mark finished quest items",
+          hint = "Note in the bag tooltip and a button at the bank that stores them. Nothing is sold or destroyed." },
         { type = "header", label = "Travel planner" },
         { type = "toggle", path = "travel.flights", label = "Suggest flights and Hearthstone" },
         { type = "step", path = "travel.minSaving", label = "Only if it saves at least", min = 30, max = 300, step = 30, fmt = "s" },
     } },
-    { key = "prof", label = "Professions", options = {
-        { type = "note", label = "Off: Ultima leaves out trainer visits and skill-up steps and takes the route as if you never learned the profession." },
-        { type = "header", label = "Professions along the route" },
-        { type = "toggle", path = "char.professions.firstaid", label = "First Aid" },
-        { type = "toggle", path = "char.professions.cooking", label = "Cooking" },
-        { type = "toggle", path = "char.professions.fishing", label = "Fishing" },
-        { type = "button", label = "Show the welcome window again", fn = function() ns.ShowWelcome() end },
-    } },
-    { key = "bonus", label = "Bonuses", options = {
+    { key = "bonus", label = "Warnings", options = {
         { type = "toggle", path = "tiles.shown", label = "Show the bonus tiles",
           hint = "Rested, food buff, sleeping bag and camp." },
         { type = "toggle", path = "announce", label = "Announce lost bonuses on screen" },
@@ -133,6 +132,11 @@ local CATEGORIES = {
         { type = "toggle", path = "dangerWarn", label = "Warn about dangerous enemies" },
         { type = "step", path = "dangerGap", label = "Dangerous from this many levels above you", min = 2, max = 6, step = 1, fmt = "n" },
         { type = "toggle", path = "groupWarn", label = "Warn about high-level group members" },
+        { type = "header", label = "Nameplates" },
+        { type = "toggle", path = "questPlates.enabled", label = "Quest and level markers on nameplates" },
+        { type = "toggle", path = "questPlates.border", label = "Level border" },
+        { type = "step", path = "questPlates.dangerDiff", label = "Highlight from this many levels above you", min = 2, max = 8, step = 1, fmt = "n" },
+        { type = "step", path = "questPlates.eliteDangerDiff", label = "For elites from", min = 1, max = 8, step = 1, fmt = "n" },
     } },
     { key = "nav", label = "Arrow and map", options = {
         { type = "header", label = "Arrow" },
@@ -146,22 +150,15 @@ local CATEGORIES = {
         { type = "toggle", path = "buttons.item", label = "Quest item button" },
         { type = "toggle", path = "buttons.target", label = "Target button" },
     } },
-    { key = "plates", label = "Nameplates", options = {
-        { type = "toggle", path = "questPlates.enabled", label = "Quest and level markers on nameplates" },
-        { type = "toggle", path = "questPlates.border", label = "Level border" },
-        { type = "step", path = "questPlates.dangerDiff", label = "Highlight from this many levels above you", min = 2, max = 8, step = 1, fmt = "n" },
-        { type = "step", path = "questPlates.eliteDangerDiff", label = "For elites from", min = 1, max = 8, step = 1, fmt = "n" },
-    } },
     { key = "talents", label = "Talents", options = {
         { type = "toggle", path = "talents.overlay", label = "Show leveling talents in the talent window" },
         { type = "toggle", path = "talents.remind", label = "Remind me of free talent points" },
         { type = "note", label = "Choose the build with the arrows next to the talent window." },
-    } },
-    { key = "lang", label = "Language", options = {
-        { type = "cycle", path = "lang", label = "Interface language", values = LanguageValues, chosen = "langChosen",
-          -- Fenster tragen ihre Texte vom Aufbau: vollständig erst nach /reload, das sagt die Chatzeile
-          after = function() print(ns.PREFIX .. ns.F("Language: %s. Takes full effect after /reload.", ns.LANG)) end },
-        { type = "note", label = "Route hints and NPC names follow your game client's language where a translation exists. Missing parts stay English: route hints in Korean, Russian, Traditional Chinese and Italian, NPC names in Portuguese and Italian, some German route hints." },
+        { type = "header", label = "Professions along the route" },
+        { type = "note", label = "Off: Ultima leaves out trainer visits and skill-up steps and takes the route as if you never learned the profession." },
+        { type = "toggle", path = "char.professions.firstaid", label = "First Aid" },
+        { type = "toggle", path = "char.professions.cooking", label = "Cooking" },
+        { type = "toggle", path = "char.professions.fishing", label = "Fishing" },
     } },
 }
 ns.OPTION_CATEGORIES = CATEGORIES
@@ -217,7 +214,7 @@ local function BuildRow(page, opt, width)
         return row
     end
     if opt.type == "note" then
-        row.text = ns.Label(row, 11, C.text3, "OVERLAY", "Light")
+        row.text = ns.Label(row, TH.size.small, C.text3, "OVERLAY", "Light")
         row.text:SetPoint("TOPLEFT", 0, -4)
         row.text:SetWidth(width)
         row.text:SetWordWrap(true)
@@ -242,7 +239,7 @@ local function BuildRow(page, opt, width)
     row.text:SetText(label)
     ns.Fit(row.text, width - 150, 10)
     if opt.hint then
-        row.hint = ns.Label(row, 11, C.text3, "OVERLAY", "Light")
+        row.hint = ns.Label(row, TH.size.small, C.text3, "OVERLAY", "Light")
         row.hint:SetPoint("TOPLEFT", 0, -25)
         row.hint:SetText(L[opt.hint])
         ns.Fit(row.hint, width - 150, 9)
@@ -275,7 +272,7 @@ local function BuildRow(page, opt, width)
         return row
     end
     -- step und cycle teilen sich das Bild "< Wert >"
-    local value = ns.Label(row, 12, C.text, "OVERLAY", "Medium")
+    local value = ns.Label(row, TH.size.small, C.text, "OVERLAY", "Medium")
     value:SetJustifyH("CENTER")
     local function Move(dir)
         if opt.type == "step" then
@@ -319,7 +316,8 @@ local function BuildPage(category)
     local width = WIDTH - SIDEBAR - 2 * 20
     local page = CreateFrame("Frame", nil, frame)
     page:SetPoint("TOPLEFT", SIDEBAR + 20, -HEADER - 8)
-    page:SetSize(width, HEIGHT - HEADER - FOOTER - 16)
+    page.limit = HEIGHT - HEADER - FOOTER - 16 -- kein Scrollen: alle Zeilen müssen hineinpassen (Test)
+    page:SetSize(width, page.limit)
     page.rows = {}
     local y = 0
     for _, opt in ipairs(category.options) do
@@ -328,6 +326,7 @@ local function BuildPage(category)
         y = y - row.rowHeight
         page.rows[#page.rows + 1] = row
     end
+    page.used = -y
     function page:Refresh()
         for _, row in ipairs(self.rows) do row:Refresh() end
     end
@@ -431,6 +430,7 @@ local function Build()
         b:SetScript("OnClick", function() Select(category.key) end)
         sideButtons[category.key] = b
         pages[category.key] = BuildPage(category)
+        frame.pages = pages
     end
 
     -- Fußzeile
@@ -441,7 +441,7 @@ local function Build()
         end
     end)
     reset:SetPoint("BOTTOMRIGHT", -16, 12)
-    local version = ns.Label(frame, 11, C.text3, "OVERLAY", "Light")
+    local version = ns.Label(frame, TH.size.small, C.text3, "OVERLAY", "Light")
     version:SetPoint("BOTTOMLEFT", SIDEBAR + 20, 18)
     local getMeta = C_AddOns and C_AddOns.GetAddOnMetadata or GetAddOnMetadata
     version:SetText("v" .. tostring(getMeta and getMeta(ns.NAME, "Version") or "?"))

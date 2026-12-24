@@ -10,7 +10,7 @@ Ultima Leveling XP - Credits and licenses / Danksagung und Lizenzen
 2. Route data / Routen-Daten
    Files: UltimaLevelingXP_A\Routes_A.lua, UltimaLevelingXP_H\Routes_H.lua, Routes_B.lua,
    UltimaLevelingXP_<language>\Text.lua, UltimaLevelingXP\Data\Travel.lua,
-   UltimaLevelingXP\Data\Flights.lua
+   UltimaLevelingXP\Data\Walk.lua, UltimaLevelingXP\Data\Flights.lua
 
    These files are based on "RestedXP Guides" by RestedXP
    (https://github.com/RestedXP/RXPGuides), licensed under
@@ -42,8 +42,8 @@ Ultima Leveling XP - Credits and licenses / Danksagung und Lizenzen
    LibStub                - Kaelten, Cladhaire, ckknight, Mikk, Ammo, Nevcairiel, joshborke; public domain
    CallbackHandler-1.0    - Ace3 Development Team; BSD license
    HereBeDragons-2.0      - Nevcairiel; BSD license
-   LibDataBroker-1.1      - Tekkub
-   LibDBIcon-1.0          - Funkeh / funkydude
+   LibDataBroker-1.1      - Tekkub; Lizenz ungeklaert (keine Lizenzdatei im Paket)
+   LibDBIcon-1.0          - Funkeh / funkydude; Lizenz ungeklaert (keine Lizenzdatei im Paket)
 
 4. Fonts / Schriften (unchanged, in media\)
    Barlow Medium, Barlow Condensed SemiBold - Copyright 2017 The Barlow Project Authors

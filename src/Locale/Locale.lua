@@ -26,6 +26,7 @@ ns.L = setmetatable({}, {
         return v
     end,
     __newindex = function() error("ns.L ist schreibgeschützt, Übersetzungen über ns.RegisterLocale") end,
+    ["%d %%, %s · %s"] = "%d %%, %s · %s",
 })
 
 function ns.ClientLocale()

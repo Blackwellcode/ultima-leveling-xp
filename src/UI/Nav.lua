@@ -189,12 +189,21 @@ end
 
 function Nav.Update(view)
     Nav.atGoal = view and R.AtGoal(view) or false
+    -- Pause: keine Punkte auf Karte und Minimap
+    if ns.Paused() then
+        Nav.onRide, Nav.flyTo = false, nil
+        goalKey, goal, points = nil, nil, nil
+        ClearPins()
+        Nav.SetActive(false)
+        return
+    end
     -- Im Flug (Greif, Windreiter): kein Ziel und keine Punkte. Sonst schlägt der Reiseplaner für das weite
     -- Ziel "erst zum Flugmeister" vor, und Pfeil und Minimap zeigen die ganze Zeit zurück.
     if UnitOnTaxi and UnitOnTaxi("player") then
         Nav.onRide, Nav.rideIcon, Nav.flyTo = true, "fly", FlightDestination(view)
         goalKey, goal, points = nil, nil, nil
         ClearPins()
+        Nav.SetActive(false)
         return
     end
     Nav.flyTo = nil
@@ -203,6 +212,7 @@ function Nav.Update(view)
     if not a then
         goalKey, goal, points = nil, nil, nil
         ClearPins()
+        Nav.SetActive(false)
         return
     end
     local tx, ty, tci = S.WorldPoint(a)
@@ -211,6 +221,7 @@ function Nav.Update(view)
         goalKey, goal = key, a
         Plan(a)
     end
+    Nav.SetActive(true)
 end
 
 -- Weg neu suchen? Wenn du neben dem Weg läufst, dich seit der letzten Suche ein gutes Stück bewegt hast
@@ -279,11 +290,6 @@ Nav.Redraw = DrawPins
 
 ns.On("VIEW", function(view) Nav.Update(view) end)
 
--- Fortschritt auf dem Weg (Zwischenpunkte, Neuplanung) auch ohne sichtbaren Pfeil: sonst blieben die Punkte auf
--- Minimap und Weltkarte beim ersten Zwischenpunkt stehen, wenn der Pfeil ausgeblendet ist
-if C_Timer and C_Timer.NewTicker then
-    C_Timer.NewTicker(0.25, function() if points then ns.Guard("Nav", Nav.Target) end end)
-end
 ns.On("ROUTES_LOADED", function()
     ns.Paths.Build()
     goalKey = nil
@@ -344,10 +350,28 @@ function Nav.RecordTrail()
     lastPos = px and { ci = pci, x = px, y = py, t = now } or nil
     ns.Paths.Record(pci, px, py, blocked)
 end
+
 if C_Timer and C_Timer.NewTicker then
     C_Timer.NewTicker(1, function() ns.Guard("Trail", Nav.RecordTrail) end)
 end
+
+-- Der Fall-Waechter laeuft immer: die Laufspur (1-s-Ticker oben) lernt auch ohne Route und darf einen Sturz
+-- nicht als Weg lernen. Er fragt je Bild nur IsFalling ab. Ein einziger Frame, nie neu erzeugt.
 if CreateFrame then
-    local watcher = CreateFrame("Frame")
-    watcher:SetScript("OnUpdate", function(_, elapsed) Nav.WatchFall(elapsed) end)
+    Nav.watcher = CreateFrame("Frame")
+    Nav.watcher:SetScript("OnUpdate", function(_, elapsed) Nav.WatchFall(elapsed) end)
 end
+
+-- Ziel und Neuplanung (0,25 s) nur, solange ein Ziel existiert (Route aktiv); ohne Route laeuft kein Ticker.
+local tickerTarget
+function Nav.SetActive(active)
+    if active then
+        if not tickerTarget and C_Timer and C_Timer.NewTicker then
+            tickerTarget = C_Timer.NewTicker(0.25, function() if points then ns.Guard("Nav", Nav.Target) end end)
+        end
+    elseif tickerTarget then
+        if tickerTarget.Cancel then tickerTarget:Cancel() end
+        tickerTarget = nil
+    end
+end
+Nav.TargetTickerActive = function() return tickerTarget ~= nil end -- fuer die Tests
