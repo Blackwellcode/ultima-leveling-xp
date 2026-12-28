@@ -22,7 +22,9 @@ local function Prepare()
     local own = UnitFactionGroup("player") == "Alliance" and "A" or "H"
     if docks and docksFaction == own then return docks end
     docks, docksFaction = {}, own
-    for _, t in ipairs(UltimaTravelData or ns.travelData or {}) do
+    local travelData = UltimaTravelData or ns.travelData or {}
+    if type(travelData) ~= "table" then travelData = {} end
+    for _, t in ipairs(travelData) do
         local x, y, ci = S.WorldPoint(t)
         local destCi = S.ZoneContinent(t.dest)
         -- auch Verbindungen auf demselben Kontinent (Zeppelin Tirisfal -> Grom'gol, Tiefenbahn Stormwind ->
@@ -103,7 +105,8 @@ end
 local MAX_CROSS = 1000   -- Yards: weiter auseinander liegende Paare sind kein Fußweg (Schiff, Tod, Sprung)
 local MERGE = 120        -- Yards: Endpunkte derselben Zone so nah beieinander sind ein Punkt
 local FAR = 1e9
-local NOT_ZONE = { [947] = true, [1414] = true, [1415] = true } -- Welt und Kontinente sind keine Zonen
+local NOT_ZONE = ns.RETAIL and { [947] = true, [946] = true, [13] = true, [12] = true }
+    or { [947] = true, [1414] = true, [1415] = true } -- Welt und Kontinente sind keine Zonen
 local walkNets = {}      -- [ci] = { nodes = { { x, y, m } }, byMap = { [m] = { Index } }, d = { [i] = { [j] = yd } } }
 
 -- Netz eines Kontinents (erst bei Bedarf: nur dein Kontinent wird gerechnet)
@@ -246,8 +249,11 @@ end
 T.PlayerMap = PlayerMap
 
 function T.Flights()
-    local letter = UnitFactionGroup("player") == "Alliance" and "A" or "H"
-    return (UltimaFlightData or ns.flightData or {})[letter] or {}
+    local letter = UnitFactionGroup and UnitFactionGroup("player") == "Alliance" and "A" or "H"
+    local data = UltimaFlightData or ns.flightData or {}
+    if type(data) ~= "table" then return {} end
+    local flights = data[letter]
+    return type(flights) == "table" and flights or {}
 end
 
 -- Ruhestein bereit? Abklingzeit geschützt oder unbekannt: gilt als nicht bereit (lieber kein falscher Rat).

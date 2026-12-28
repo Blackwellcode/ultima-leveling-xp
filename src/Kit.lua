@@ -8,7 +8,7 @@ local TH = ns.Theme
 
 local WHITE = "Interface\\Buttons\\WHITE8x8"
 U.WHITE = WHITE
--- Kurznamen der Theme-Tokens für den Frame-Code. Genau ein Akzent (Glut): er markiert, was "jetzt" ist.
+-- Kurznamen der Theme-Tokens für den Frame-Code. Genau ein Akzent (Blau): er markiert, was "jetzt" ist.
 U.ACCENT = TH.color.accent
 U.COLORS = {
     panel = TH.color.surface,
@@ -24,7 +24,7 @@ U.COLORS = {
     rest = { 0.38, 0.65, 0.98 },
 }
 
--- Farbe als Farbcode für Texte: U.Hex(U.ACCENT) -> "ff6a3d"
+-- Farbe als Farbcode für Texte: U.Hex(U.ACCENT) -> "40d0ff"
 function U.Hex(c)
     return ("%02x%02x%02x"):format(math.floor(c[1] * 255 + 0.5), math.floor(c[2] * 255 + 0.5), math.floor(c[3] * 255 + 0.5))
 end

@@ -13,8 +13,10 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 DIST="$ROOT/dist"
 ADDONS_WIN="${ULTIMA_ADDONS:-E:\\World of Warcraft\\_forever_\\Interface\\AddOns}"
+ADDONS_RETAIL_WIN="${ULTIMA_ADDONS_RETAIL:-E:\\World of Warcraft\\_retail_\\Interface\\AddOns}"
+INTERFACE_RETAIL=120107
 NAME=UltimaLevelingXP
-VERSION=2.9.0
+VERSION=3.0.0
 DEPLOY=0; PACKAGE=0
 for a in "$@"; do
     case "$a" in
@@ -41,6 +43,12 @@ fi
 # 1. Datenbank erzeugen und pruefen
 lua tools/convert.lua > dist.convert.log || { cat dist.convert.log; fail "Konverter"; }
 grep -E '^Routen:' dist.convert.log
+rm -f dist.convert.log
+# Retail: eigene Quelle (Routenpaket, ULTIMA_SOURCE_RETAIL), ohne QuestieDB, Ausgabe data/retail/
+mkdir -p data/retail
+ULTIMA_FLAVOR=retail ULTIMA_QUESTIEDB=none ULTIMA_SOURCE="${ULTIMA_SOURCE_RETAIL:-}" lua tools/convert.lua > dist.convert.log \
+    || { cat dist.convert.log; fail "Konverter Retail"; }
+echo "Retail $(grep -E '^Routen:' dist.convert.log)"
 rm -f dist.convert.log
 lua tools/verify-db.lua > /dev/null || { lua tools/verify-db.lua | grep FEHLER; fail "Datenbank-Pruefung"; }
 echo "Datenbank ok"
@@ -70,9 +78,9 @@ fi
 # Testlogs im Projekt (dist/.logs, ignoriert), nicht im System-Temp
 LOGS="$DIST/.logs"
 mkdir -p "$LOGS"
-for t in test-engine test-ui test-locale test-talents test-paths; do
+for t in test-engine test-ui test-locale test-talents test-paths test-retail; do
     lua "tools/$t.lua" > "$LOGS/$t.log" 2>&1 || { cat "$LOGS/$t.log"; fail "$t"; }
-    echo "$t ok: $(grep -E ' OK( |$)' "$LOGS/$t.log" | grep -cv '^Alle') Pruefungen"
+    echo "$t ok: $(grep -E '(^| )OK( |$)' "$LOGS/$t.log" | grep -cv '^Alle') Pruefungen"
     rm -f "$LOGS/$t.log"
 done
 # Reise-Simulator je Fraktion (docs/KONZEPT-REISE.md): Szenarien müssen grün sein, die Messung steht im Log
@@ -86,7 +94,8 @@ rmdir "$LOGS" 2>/dev/null || true
 # 3. Hauptaddon
 # Nur die Ausgaben dieses Skripts entfernen (Addon-Ordner und Archive), nie andere Dateien in dist/
 [ "$(basename "$DIST")" = dist ] && [ -d "$ROOT/src" ] || fail "unerwarteter Ausgabeordner: $DIST"
-rm -rf "${DIST:?}/$NAME" "${DIST:?}/${NAME}"_* "${DIST:?}/${NAME}.zip" "${DIST:?}/${NAME}-${VERSION}.zip"
+rm -rf "${DIST:?}/$NAME" "${DIST:?}/${NAME}"_* "${DIST:?}/${NAME}.zip" "${DIST:?}/${NAME}-${VERSION}.zip" \
+    "${DIST:?}/${NAME}-Retail-${VERSION}.zip"
 MAIN="$DIST/$NAME"
 mkdir -p "$MAIN/Textures"
 cp -r libs "$MAIN/libs"
@@ -100,7 +109,7 @@ cp assets/CREDITS.txt assets/LICENSE-DATA.txt assets/LICENSE.txt "$MAIN/"
 {
     cat <<EOF
 ## Interface: 16001
-## Title: |cffff6a3dUltima|r Leveling XP
+## Title: |cff40d0ffUltima|r Leveling XP
 ## Notes: Leveling companion for WoW Forever: routes, arrow, travel planner, bonus tracking, leveling talents.
 ## Notes-deDE: Leveling-Begleiter für WoW Forever: Routen, Pfeil, Reiseplaner, Boni im Blick, Leveling-Talente.
 ## Author: Blackwell Code
@@ -178,7 +187,7 @@ for f in A H; do
     cp assets/CREDITS.txt assets/LICENSE-DATA.txt "$DATA/"
     cat > "$DATA/${NAME}_$f.toc" <<EOF
 ## Interface: 16001
-## Title: |cffff6a3dUltima|r Leveling XP - Routes $label
+## Title: |cff40d0ffUltima|r Leveling XP - Routes $label
 ## Notes: Route data, loaded by Ultima Leveling XP on demand.
 ## Author: Blackwell Code
 ## Version: $VERSION
@@ -200,7 +209,7 @@ for f in data/Text_*.lua; do
     cp assets/CREDITS.txt assets/LICENSE-DATA.txt "$DATA/"
     cat > "$DATA/${NAME}_$loc.toc" <<EOF
 ## Interface: 16001
-## Title: |cffff6a3dUltima|r Leveling XP - $loc
+## Title: |cff40d0ffUltima|r Leveling XP - $loc
 ## Notes: Route texts and NPC names for $loc clients, loaded by Ultima Leveling XP on demand.
 ## Author: Blackwell Code
 ## Version: $VERSION
@@ -212,16 +221,35 @@ EOF
     LOCALE_ADDONS="$LOCALE_ADDONS ${NAME}_$loc"
 done
 
+# 4c. Retail-Satz (dist/retail/): gleicher Code, eigene Routen-Daten, Interface von Midnight. Ohne Questie-Abhängigkeit
+#     und ohne Sprach-Addons (die Quelle hat für Retail nur englische Routen-Texte)
+RETAIL_DIST="$DIST/retail"
+rm -rf "${RETAIL_DIST:?}"
+RMAIN="$RETAIL_DIST/$NAME"
+mkdir -p "$RMAIN"
+cp -r "$MAIN/." "$RMAIN/"
+cp data/retail/Travel.lua data/retail/Walk.lua data/retail/Chains.lua data/retail/Flights.lua "$RMAIN/Data/"
+sed -e "s/^## Interface: .*/## Interface: $INTERFACE_RETAIL/" \
+    -e "s/^## Notes: .*/## Notes: Leveling companion for World of Warcraft: routes, arrow, quest automation./" \
+    -e "s/^## Notes-deDE: .*/## Notes-deDE: Leveling-Begleiter für World of Warcraft: Routen, Pfeil, Quest-Automatik./" \
+    -e "s/^## OptionalDeps: .*/## OptionalDeps: EllesmereUI, EllesmereUINameplates, EllesmereUIUnitFrames/" \
+    "$MAIN/$NAME.toc" > "$RMAIN/$NAME.toc"
+for f in A H; do
+    mkdir -p "$RETAIL_DIST/${NAME}_$f"
+    cp data/retail/Routes_$f.lua data/retail/Routes_B.lua assets/CREDITS.txt assets/LICENSE-DATA.txt "$RETAIL_DIST/${NAME}_$f/"
+    sed -e "s/^## Interface: .*/## Interface: $INTERFACE_RETAIL/" "$DIST/${NAME}_$f/${NAME}_$f.toc" > "$RETAIL_DIST/${NAME}_$f/${NAME}_$f.toc"
+done
+
 # 5. Jede TOC-Datei muss existieren
-for toc in "$DIST"/*/*.toc; do
+for toc in "$DIST"/*/*.toc "$RETAIL_DIST"/*/*.toc; do
     dir=$(dirname "$toc")
     while IFS= read -r line; do
         entry=${line//\\//}
         [ -f "$dir/$entry" ] || fail "$(basename "$toc"): fehlt $entry"
     done < <(grep -vE '^#|^[[:space:]]*$' "$toc" | tr -d '\r')
 done
-echo "TOC ok: $(ls "$DIST"/*/*.toc | wc -l) Addons"
-du -sh "$DIST"/* | sed 's#'"$DIST"'/##'
+echo "TOC ok: $(ls "$DIST"/*/*.toc | wc -l) Addons, Retail $(ls "$RETAIL_DIST"/*/*.toc | wc -l)"
+du -sh "$DIST"/* "$RETAIL_DIST"/* | sed 's#'"$DIST"'/##'
 
 # 6. Verteilen
 if [ "$DEPLOY" = 1 ]; then
@@ -233,6 +261,19 @@ if [ "$DEPLOY" = 1 ]; then
         [ "$code" -lt 8 ] || fail "robocopy $d Exit $code"
         echo "Verteilt: $d (robocopy Exit $code)"
     done
+    # Retail nur, wenn der Retail-Client installiert ist
+    if [ -d "$(cygpath -u "$ADDONS_RETAIL_WIN")" ]; then
+        for d in "$NAME" "${NAME}_A" "${NAME}_H"; do
+            set +e
+            robocopy "$(cygpath -w "$RETAIL_DIST/$d")" "$ADDONS_RETAIL_WIN\\$d" //MIR //R:1 //W:1 //NFL //NDL //NP //NJH //NJS >/dev/null
+            code=$?
+            set -e
+            [ "$code" -lt 8 ] || fail "robocopy Retail $d Exit $code"
+            echo "Verteilt Retail: $d (robocopy Exit $code)"
+        done
+    else
+        echo "Retail-Client nicht gefunden ($ADDONS_RETAIL_WIN), Retail nicht verteilt"
+    fi
 fi
 
 # 7. Release-Archiv (Pfade mit "/", wie es CurseForge und Wago erwarten)
@@ -250,5 +291,18 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
                 z.write(full, os.path.relpath(full, dist).replace(os.sep, "/"))
                 count += 1
 print(f"Archiv: {out} ({count} Dateien, {os.path.getsize(out)} Bytes)")
+PY
+    python - "$RETAIL_DIST" "$DIST/${NAME}-Retail-${VERSION}.zip" "$NAME" "${NAME}_A" "${NAME}_H" <<'PY'
+import os, sys, zipfile
+dist, out, folders = sys.argv[1], sys.argv[2], sys.argv[3:]
+count = 0
+with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+    for folder in folders:
+        for root, _, files in os.walk(os.path.join(dist, folder)):
+            for f in sorted(files):
+                full = os.path.join(root, f)
+                z.write(full, os.path.relpath(full, dist).replace(os.sep, "/"))
+                count += 1
+print(f"Archiv Retail: {out} ({count} Dateien, {os.path.getsize(out)} Bytes)")
 PY
 fi

@@ -294,6 +294,7 @@ end
 -------------------------------------------------------------------------------
 local function Refresh()
     refreshQueued = false
+    if ns.RETAIL then return end
     local tf, spells = TalentsFrame()
     if not (tf and spells) then return end
     if not (ns.db and ns.db.talents.overlay) or not tf:IsVisible() then
@@ -314,12 +315,14 @@ end
 
 -- Mehrere Ereignisse kurz hintereinander (Punkt gesetzt, Baum neu gezeichnet) ergeben eine Aktualisierung
 function ns.RefreshTalents()
+    if ns.RETAIL then return end
     if refreshQueued then return end
     refreshQueued = true
     C_Timer.After(0.2, function() ns.Guard("Talents", Refresh) end)
 end
 
 local function Hook()
+    if ns.RETAIL then return end
     if hooked then return end
     local tf = TalentsFrame()
     if not tf then return end
@@ -336,6 +339,7 @@ end
 
 -- Erinnerung im Chat, sobald ein Punkt frei ist (einmal je Punktzahl)
 local function Remind()
+    if ns.RETAIL then return end
     if not (ns.db and ns.db.talents.remind) then return end
     T.Invalidate()
     local plan = T.Plan()
@@ -352,6 +356,7 @@ local EVENTS = {
 }
 
 ns.On("READY", function()
+    if ns.RETAIL then return end
     local frame = CreateFrame("Frame")
     for _, event in ipairs(EVENTS) do
         local ok = pcall(frame.RegisterEvent, frame, event)
@@ -382,6 +387,7 @@ end)
 
 -- Für /ultima talents: Stand als Textzeilen
 function ns.TalentReport()
+    if ns.RETAIL then return {} end
     T.Invalidate()
     local plan, err = T.Plan()
     if not plan then

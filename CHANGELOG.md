@@ -1,5 +1,16 @@
 # Changelog
 
+## 3.0.0 (2026-12-28)
+
+- New: a Retail version (The War Within / Midnight, 12.1.7) as its own download, UltimaLevelingXP-Retail. It
+  guides the main leveling flow from level 1 to 90: race start zones, the 10-80 zones and the 80-90 Midnight
+  zones, with the same window, arrow, map markers and quest automation as on Forever. Your start zone is picked
+  from where you stand. Talent and profession helpers are Forever-only and hidden on Retail.
+- New look shared with the other Blackwellcode addons: blue accent, and an options window with a side rail,
+  a page list and cards.
+- Night Elves at level 12 and 13 (and any other level that falls between two routes) now get the next route
+  above their level instead of "No route".
+
 ## 2.9.0 (2026-12-24)
 
 - Starting a route with a character already partway through it now picks up where your quest log and finished

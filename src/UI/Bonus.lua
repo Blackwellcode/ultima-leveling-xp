@@ -198,6 +198,7 @@ end
 -- Routen sind für zügiges Leveln geschrieben und führen auch an Gegnern vorbei, die 3 und mehr Level
 -- über dir sind; dann warnt Ultima, statt dich ahnungslos hineinlaufen zu lassen.
 local function CheckDanger()
+    if ns.RETAIL then return nil end
     if not ns.db.dangerWarn or not (C_NamePlate and C_NamePlate.GetNamePlates) then return nil end
     local DANGER_GAP = ns.db.dangerGap
     local mine = UnitLevel("player")
@@ -392,19 +393,21 @@ function B.Tiles()
         if lastTiles then return lastTiles, lastAlerts end
         -- erster Aufruf mitten im Kampf (nach /reload): neutrale Kacheln statt geschützte Buff-Daten zu lesen
         local idle = {}
-        for i, key in ipairs({ "rested", "food", "bag", "camp" }) do
+        local idleKeys = ns.RETAIL and { "rested" } or { "rested", "food", "bag", "camp" }
+        for i, key in ipairs(idleKeys) do
             idle[i] = { key = key, title = L[({ rested = "Rested", food = "Food", bag = "Sleeping bag", camp = "Camp" })[key]],
                 icon = ICON[key], state = "off", status = "-", tip = "" }
         end
         return idle, {}
     end
-    local bags = Bags()
+    local bags = ns.RETAIL and {} or Bags()
     local tiles = {}
     local maxLevel = UnitLevel("player") >= GetMaxPlayerLevel()
 
     local rState, rStatus, rTip = CheckRested()
     tiles[1] = { key = "rested", title = L["Rested"], icon = ICON.rested, state = rState, status = rStatus, tip = rTip }
 
+    if not ns.RETAIL then
     local fState, fStatus, fTip = CheckFood()
     local food = { key = "food", title = L["Food"], icon = bags.food and ItemIcon(bags.food) or ICON.food,
         state = fState, status = fStatus, tip = fTip }
@@ -449,6 +452,7 @@ function B.Tiles()
         camp.tip = cTip .. "\n" .. ns.F("Click: set up %s.", ItemName(bags.camp) or L["campfire"])
     end
     tiles[4] = camp
+    end
 
     if not maxLevel then
         for _, t in ipairs(tiles) do Announce(t.key, t.state, t.tip) end

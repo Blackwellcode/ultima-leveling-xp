@@ -21,6 +21,7 @@ local TRAVEL_KNOWLEDGE = { "boat", "ship", "zeppelin", "tram", "portal", "tunnel
 -- Gebiete auf einem Kontinent, die nur Boot oder Portal verbinden: Teldrassil mit Rut'theran (Boot nach
 -- Darkshore) und Darnassus (nur über das Portal in Rut'theran) sind je ein eigenes Gebiet
 local function Region(inMap, m)
+    if ns.RETAIL then return nil end
     if inMap then
         if S.InMap(1457) then return 1457 end
         if S.InMap(1438) then return 1438 end
@@ -67,11 +68,33 @@ function R.Candidates(player, kind)
             list[#list + 1] = r
         end
     end
+    -- Retail: mehrere Startgebiete teilen denselben Bereich (Exile's Reach, Heimatgebiet der Rasse). Vorn steht
+    -- die Route, deren erstes Ziel in der Karte liegt, in der der Spieler steht; danach die ohne "(Alternative)".
+    local here = {}
+    if ns.RETAIL and ns.State and ns.State.InMap then
+        for _, r in ipairs(list) do here[r] = R.StartsHere(r) end
+    end
     table.sort(list, function(a, b)
         if a.lo ~= b.lo then return a.lo < b.lo end
+        if ns.RETAIL then
+            if (here[a] or false) ~= (here[b] or false) then return here[a] == true end
+            if (a.o or 999) ~= (b.o or 999) then return (a.o or 999) < (b.o or 999) end
+            local altA, altB = a.n:find("%(Alternative%)") ~= nil, b.n:find("%(Alternative%)") ~= nil
+            if altA ~= altB then return altB end
+        end
         return a.n < b.n
     end)
     return list
+end
+
+-- Erstes Wegziel einer Route liegt in der aktuellen Karte des Spielers (nur Retail-Startwahl)
+function R.StartsHere(route)
+    for _, s in ipairs(route.s or {}) do
+        for _, a in ipairs(s.a or {}) do
+            if a[1] == "goto" and a.m then return ns.State.InMap(a.m) end
+        end
+    end
+    return false
 end
 
 -- Beste Route für das Level: die frueheste noch nicht abgeschlossene Route, deren Bereich das Level
@@ -95,8 +118,7 @@ function R.OpenQuests(route, player)
     return open
 end
 
-function R.FindRoute(player, kind)
-    kind = kind or (ns.db and ns.db.routeKind) or "route"
+local function RouteInRange(player, kind)
     local fallback
     -- Erst Routen, in denen das Level echt innen liegt (am Bereichsende lohnt die Route kaum noch),
     -- dann Routen, an deren Ende du stehst.
@@ -125,8 +147,36 @@ function R.FindRoute(player, kind)
             end
         end
     end
-    if not fallback and kind ~= "route" then return R.FindRoute(player, "route") end
     return fallback
+end
+
+-- Lücke zwischen zwei Routen (Nachtelf Level 12 und 13: "6-11 Teldrassil", dann erst "14-16 Darkshore"): die
+-- nächste Route darüber, wie beim Weiterschalten am Routenende. Sonst gäbe es gar keine Route.
+-- Hast du die Route davor schon angefangen und lohnt sie noch, bleibt sie dran (Einstellung "Vorgänger zuerst").
+local function RouteAbove(player, kind)
+    local list = R.Candidates(player, kind)
+    for _, r in ipairs(list) do
+        if r.lo > player.level and not R.Evaluate(r.id).finished then
+            for _, p in ipairs(ns.db.predecessorFirst and list or {}) do
+                if p.hi < player.level and ns.cdb.pointer[p.id] then
+                    for _, nx in ipairs(p.nx or {}) do
+                        if nx.id == r.id and ns.Cond.Eval(nx.c, player) and R.OpenQuests(p, player) >= PREDECESSOR_MIN
+                            and not R.Evaluate(p.id).finished then
+                            return p
+                        end
+                    end
+                end
+            end
+            return r
+        end
+    end
+end
+
+function R.FindRoute(player, kind)
+    kind = kind or (ns.db and ns.db.routeKind) or "route"
+    local plain = kind ~= "route"
+    return RouteInRange(player, kind) or plain and RouteInRange(player, "route")
+        or RouteAbove(player, kind) or plain and RouteAbove(player, "route") or nil
 end
 
 -------------------------------------------------------------------------------

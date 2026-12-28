@@ -18,9 +18,11 @@ Ultima Leveling XP - Credits and licenses / Danksagung und Lizenzen
    (https://creativecommons.org/licenses/by-nc-sa/4.0/, full text in LICENSE-DATA.txt).
 
    Changes: converted into an own data format, texts cleaned up, references removed,
-   only routes suitable for WoW Forever kept.
+   only routes suitable for WoW Forever kept; for the Retail version only the main leveling
+   flow from level 1 to 90.
    Aenderungen: in ein eigenes Datenformat umgewandelt, Texte bereinigt, Verweise entfernt,
-   nur fuer WoW Forever geeignete Routen uebernommen.
+   nur fuer WoW Forever geeignete Routen uebernommen; fuer die Retail-Fassung nur der
+   Haupt-Leveling-Ablauf von Level 1 bis 90.
 
    The converted data is licensed under the same license (CC BY-NC-SA 4.0): attribution,
    no commercial use, share alike.

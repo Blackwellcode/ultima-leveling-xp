@@ -3,9 +3,11 @@
 local addonName, ns = ...
 
 ns.NAME = addonName
-ns.GAME = "FOREVER"
+local projectId, mainlineId = _G.WOW_PROJECT_ID, _G.WOW_PROJECT_MAINLINE
+ns.GAME = (projectId and mainlineId and projectId == mainlineId) and "RETAIL" or "FOREVER"
+ns.RETAIL = ns.GAME == "RETAIL"
 ns.TITLE = "Ultima Leveling XP" -- Produktname, wird nicht übersetzt
-ns.PREFIX = "|cffff6a3dUltima:|r "
+ns.PREFIX = "|cff40d0ffUltima:|r "
 ns.WARN = "|cffff5a4eUltima:|r "
 
 local DEFAULTS = {

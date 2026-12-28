@@ -117,7 +117,10 @@ function S.ItemName(i)
     if C_Item and C_Item.GetItemNameByID then return C_Item.GetItemNameByID(i) end
     return (GetItemInfo(i))
 end
-function S.KnowsSpell(sp) return IsSpellKnown(sp) or (IsPlayerSpell and IsPlayerSpell(sp)) or false end
+function S.KnowsSpell(sp)
+    local known = (C_SpellBook and C_SpellBook.IsSpellKnown) or IsSpellKnown
+    return (known and known(sp)) or (IsPlayerSpell and IsPlayerSpell(sp)) or false
+end
 function S.SpellName(sp)
     if C_Spell and C_Spell.GetSpellName then return C_Spell.GetSpellName(sp) end
     return (GetSpellInfo(sp))
@@ -162,6 +165,20 @@ function S.SkillLevel(name)
     end
     local spell = PROFESSION_SPELL[name]
     local localized = spell and S.SpellName(spell)
+    if ns.RETAIL then
+        local getProfessions, getProfessionInfo = _G.GetProfessions, _G.GetProfessionInfo
+        if getProfessions and getProfessionInfo and localized then
+            local wanted = localized:lower()
+            local p1, p2, s1, s2, s3 = getProfessions()
+            for _, index in ipairs({ p1 or 0, p2 or 0, s1 or 0, s2 or 0, s3 or 0 }) do
+                if type(index) == "number" and index ~= 0 then
+                    local profName, _, rank = getProfessionInfo(index)
+                    if type(profName) == "string" and profName:lower() == wanted then return rank or 0 end
+                end
+            end
+            return -1
+        end
+    end
     local getLine = C_SkillInfo and C_SkillInfo.GetSkillLineInfo or GetSkillLineInfo
     local getCount = C_SkillInfo and C_SkillInfo.GetNumSkillLines or GetNumSkillLines
     if not (localized and getLine and getCount) then return nil end

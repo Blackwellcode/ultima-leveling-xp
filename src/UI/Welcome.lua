@@ -277,7 +277,7 @@ local function BuildHowTo(page)
     rule:SetPoint("TOPLEFT", 0, fy + 10)
     rule:SetPoint("TOPRIGHT", 0, fy + 10)
     local half = CW / 2
-    local h1 = math.max(Feature(page, L["Routes"], L["Level 1 to 60, picked for your level, next route by itself."], 0, fy, half),
+    local h1 = math.max(Feature(page, L["Routes"], (ns.RETAIL and (L["Level 1 to 60, picked for your level, next route by itself."]:gsub("60", "90")) or L["Level 1 to 60, picked for your level, next route by itself."]), 0, fy, half),
         Feature(page, L["Progress"], L["Reads quest log, bags and spells and ticks steps off."], half, fy, half))
     local fy2 = fy - math.max(54, h1 + 12)
     local h2 = math.max(Feature(page, L["TRAVEL"], L["Boat, zeppelin, flight or Hearthstone, whatever is faster."], 0, fy2, half),

@@ -9,8 +9,9 @@ ns.Zones = Z
 local S = ns.State
 
 local CONTINENTS = { 0, 1 }               -- Östliche Königreiche, Kalimdor (Instanz-IDs)
-local CONTINENT_MAP = { [0] = 1415, [1] = 1414 }
-local NOT_ZONE = { [947] = true, [1414] = true, [1415] = true }
+local CONTINENT_MAP = ns.RETAIL and { [0] = 13, [1] = 12 } or { [0] = 1415, [1] = 1414 }
+local NOT_ZONE = ns.RETAIL and { [947] = true, [946] = true, [13] = true, [12] = true }
+    or { [947] = true, [1414] = true, [1415] = true }
 local ARRIVE_RADIUS = 60                  -- Yards um das Ziel: angekommen, auch wenn die Karte noch die Nachbarzone meldet
 local LEVEL_SHARE = 0.2                   -- Anteil der Wegpunkte einer Route in einer Zone, damit ihr Level zählt
 
@@ -27,10 +28,10 @@ local function Build()
     zones = {}
     local letter = FactionLetter()
     -- Flugpunkte deiner Fraktion je Zone (kleinste ID zuerst: feste Wahl bei zweien in einer Zone)
+    local flights = (ns.Travel and ns.Travel.Flights and ns.Travel.Flights()) or {}
     local ids = {}
-    for id in pairs(ns.Travel.Flights()) do ids[#ids + 1] = id end
+    for id in pairs(flights) do ids[#ids + 1] = id end
     table.sort(ids)
-    local flights = ns.Travel.Flights()
     for _, id in ipairs(ids) do
         local node = flights[id]
         if node.m and not NOT_ZONE[node.m] and not zones[node.m] and node.x and node.ci then

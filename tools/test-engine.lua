@@ -528,6 +528,44 @@ ResetWorld(13)
 PlayedLochModan()
 pick = R.FindRoute(S.Player())
 check("Routenwahl Level 13 bleibt 13-15 Westfall", pick and pick.n == "13-15 Westfall", pick and pick.n)
+-- Lücke zwischen zwei Routen (2026-12-28): Nachtelfen haben nach "6-11 Teldrassil" erst "14-16 Darkshore". Auf
+-- Level 12 und 13 passte keine Route, "Automatisch für dein Level" tat nichts und das Fenster blieb leer.
+do
+    local race, routeKind = player.race, ns.db.routeKind
+    player.race = "NightElf"
+    for level = 11, 14 do
+        local want = level == 11 and "6-11 Teldrassil" or "14-16 Darkshore"
+        ResetWorld(level)
+        ns.cdb.route = nil
+        ns.db.routeKind = "route"
+        local id = R.AutoSelect(true)
+        check("Routenwahl Nachtelf Level " .. level .. ": " .. want, id == "A:route:" .. want, tostring(id))
+    end
+    ResetWorld(12)
+    ns.db.routeKind = "dungeonroute"
+    pick = R.FindRoute(S.Player())
+    check("Routenwahl Nachtelf Level 12 mit Dungeons: passende Dungeon-Route bleibt vorn",
+        pick and pick.id == "A:dungeonroute:11-16 Darkshore/Loch Modan", pick and pick.id)
+    -- schon angefangene, unfertige Route unter der Lücke: erst zu Ende spielen, auch nach Hin- und Herschalten
+    ResetWorld(12)
+    ns.db.routeKind = "route"
+    ns.cdb.route = "A:route:6-11 Teldrassil"
+    ns.cdb.pointer["A:route:6-11 Teldrassil"] = 5
+    check("Routenwahl Nachtelf Level 12, Teldrassil läuft: bleibt", R.AutoSelect(true) == "A:route:6-11 Teldrassil", tostring(ns.cdb.route))
+    ns.db.routeKind = "dungeonroute"
+    R.AutoSelect(true)
+    ns.db.routeKind = "route"
+    check("Routenwahl Nachtelf Level 12, Dungeon-Schalter an und aus: zurück zu Teldrassil",
+        R.AutoSelect(true) == "A:route:6-11 Teldrassil", tostring(ns.cdb.route))
+    for _, s in ipairs(R.Get("A:route:6-11 Teldrassil").s) do
+        for _, a in ipairs(s.a) do if a.q then W.turned[a.q] = true end end
+    end
+    check("Routenwahl Nachtelf Level 12, Teldrassil erledigt: 14-16 Darkshore",
+        R.AutoSelect(true) == "A:route:14-16 Darkshore", tostring(ns.cdb.route))
+    player.race, ns.db.routeKind = race, routeKind
+    ResetWorld(13)
+    ns.cdb.route = nil
+end
 -- Verschachtelte Klammern in Bedingungen
 check("Bedingung verschachtelt '!(Hunter/(Warrior Human))' fuer Paladin", C("!(Hunter/(Warrior Human))"))
 check("Bedingung verschachtelt '(Human (Paladin/Mage))'", C("(Human (Paladin/Mage))") and not C("(Human (Hunter/Mage))"))

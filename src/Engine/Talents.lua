@@ -84,6 +84,7 @@ function T.Level() return UnitLevel("player") or 1 end
 
 -- Builds der Klasse des Spielers (leer, wenn es keine gibt)
 function T.Builds()
+    if ns.RETAIL then return {} end
     return ns.TalentBuilds and ns.TalentBuilds[T.PlayerClass()] or {}
 end
 
@@ -103,6 +104,7 @@ local tree
 function T.Invalidate() tree = nil end
 
 function T.Tree()
+    if ns.RETAIL then return nil, "retail" end
     if tree then return tree end
     if not (C_ClassTalents and C_ClassTalents.GetActiveConfigID and C_Traits and C_Traits.GetConfigInfo
         and C_Traits.GetTreeNodes and C_Traits.GetNodeInfo) then
@@ -297,6 +299,7 @@ end
 --   early    Vorphase aktiv; respec: Stufe der Neuverteilung ist erreicht und Punkte liegen falsch
 -- }
 function T.Plan()
+    if ns.RETAIL then return nil, "retail" end
     local t, err = T.Tree()
     if not t then return nil, err end
     local build, index = T.Choose()

@@ -35,6 +35,7 @@ local function Route(faction, first, second)
 end
 
 function ns.BuildExtraRoutes()
+    if ns.RETAIL then return {} end
     return {
         Route("A",
             { a = { { "goto", m = WESTFALL, x = 37.14, y = 50.13, r = 8 }, { "accept", q = 79008 } },

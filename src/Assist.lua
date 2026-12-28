@@ -128,6 +128,7 @@ end
 
 -- Kauft höchstens den verlangten Rang. Rang noch nicht geladen: nichts kaufen, kurz darauf erneut versuchen.
 local function OnTrainer(try)
+    if ns.RETAIL then return end
     if not (GetNumTrainerServices and GetTrainerServiceInfo and BuyTrainerService) then return end
     if not trainerOpen or not ns.db.autoTrain or IsShiftKeyDown() or ns.Paused() then return end
     local wanted, missing = {}, false
