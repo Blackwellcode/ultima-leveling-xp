@@ -16,7 +16,7 @@ ADDONS_WIN="${ULTIMA_ADDONS:-E:\\World of Warcraft\\_forever_\\Interface\\AddOns
 ADDONS_RETAIL_WIN="${ULTIMA_ADDONS_RETAIL:-E:\\World of Warcraft\\_retail_\\Interface\\AddOns}"
 INTERFACE_RETAIL=120107
 NAME=UltimaLevelingXP
-VERSION=3.0.0
+VERSION=3.1.0
 DEPLOY=0; PACKAGE=0
 for a in "$@"; do
     case "$a" in
@@ -160,6 +160,7 @@ Live.lua
 Auto.lua
 Loot.lua
 QuestItems.lua
+Speed.lua
 UI\\Bonus.lua
 UI\\Panel.lua
 UI\\Dungeons.lua
@@ -174,6 +175,7 @@ UI\\Plates.lua
 UI\\Talents.lua
 UI\\Options.lua
 UI\\Welcome.lua
+UI\\MaxLevel.lua
 Slash.lua
 EOF
 } > "$MAIN/$NAME.toc"

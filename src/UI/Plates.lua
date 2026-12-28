@@ -356,7 +356,8 @@ events:RegisterEvent("PLAYER_LOGIN")
 local function OnEvent(event, unit)
     if event == "PLAYER_LOGIN" then
         db = ns.db.questPlates
-        ownsPlateBorder = C_AddOns.IsAddOnLoaded("EllesmereUINameplates") and true or false
+        -- Retail: EllesmereUI hat dort eigene Rahmen, Spieler zeigen nur den Namen (sonst leere dunkle Kästen)
+        ownsPlateBorder = not ns.RETAIL and C_AddOns.IsAddOnLoaded("EllesmereUINameplates") and true or false
         QuestSource.Attach()
         events:RegisterEvent("NAME_PLATE_UNIT_ADDED")
         events:RegisterEvent("NAME_PLATE_UNIT_REMOVED")

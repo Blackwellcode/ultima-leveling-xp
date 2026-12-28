@@ -101,8 +101,8 @@ assert(loadfile("data/Flights.lua"))()
 local ns = {}
 for _, f in ipairs({ "Core.lua", "Locale/Locale.lua", "Locale/enUS.lua", "Locale/deDE.lua", "Locale/frFR.lua", "Theme.lua", "Kit.lua", "Settings.lua", "Engine/Conditions.lua", "Engine/State.lua", "Engine/Progress.lua",
     "Engine/Text.lua", "Engine/Runner.lua", "Engine/Travel.lua", "Engine/Paths.lua", "Engine/Zones.lua", "Engine/Talents.lua", "Data/Extra.lua", "Live.lua",
-    "Auto.lua", "Loot.lua", "QuestItems.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Navi.lua", "UI/Where.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
-    "UI/Minimap.lua", "UI/Plates.lua", "UI/Talents.lua", "UI/Options.lua", "UI/Welcome.lua", "Slash.lua" }) do
+    "Auto.lua", "Loot.lua", "QuestItems.lua", "Speed.lua", "UI/Bonus.lua", "UI/Panel.lua", "UI/Dungeons.lua", "UI/Navi.lua", "UI/Where.lua", "UI/Item.lua", "Assist.lua", "UI/Nav.lua", "UI/Arrow.lua",
+    "UI/Minimap.lua", "UI/Plates.lua", "UI/Talents.lua", "UI/Options.lua", "UI/Welcome.lua", "UI/MaxLevel.lua", "Slash.lua" }) do
   assert(loadfile("src/" .. f))("UltimaLevelingXP", ns)
 end
 assert(loadfile("data/Talents.lua"))("UltimaLevelingXP", ns)
@@ -3612,6 +3612,276 @@ do
     check("Doppeltes Aktivieren: weiter genau ein Ticker", Nav.TargetTickerActive() == true)
     Nav.SetActive(false)
     check("Route entfernt: Ziel-Ticker weg", Nav.TargetTickerActive() == false)
+end
+
+-- MaxLevel: unter dem Hoechstwert zuruecksetzen, auf Hoechststufe ohne Route abschalten,
+-- mit offener Route Dialog zeigen, Keep hebt nur die eigene Pause auf
+do
+  local Max = ns.MaxLevel
+  local unitLevel, maxPlayerLevel, openRoute = UnitLevel, GetMaxPlayerLevel, Max.OpenRoute
+  local saved = { maxLevel = ns.cdb.maxLevel, paused = ns.cdb.paused, maxPaused = ns.cdb.maxPaused,
+    welcomed = ns.cdb.welcomed, route = ns.cdb.route }
+  local panelShown = ns.panel and ns.panel:IsShown()
+  local function resetMax()
+    ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused, ns.cdb.welcomed, ns.cdb.route =
+      saved.maxLevel, saved.paused, saved.maxPaused, saved.welcomed, saved.route
+    UnitLevel, GetMaxPlayerLevel, Max.OpenRoute = unitLevel, maxPlayerLevel, openRoute
+    if ns.panel then if panelShown then ns.panel:Show() else ns.panel:Hide() end end
+    if UltimaMaxLevel then UltimaMaxLevel:Hide() end
+    if ns.ApplyPause then ns.ApplyPause() end
+  end
+  local function setLevel(level)
+    UnitLevel = function() return level end
+    GetMaxPlayerLevel = function() return 60 end
+  end
+  setLevel(14)
+  check("MaxLevel: unter Hoechststufe AtMax falsch", Max.AtMax() == false)
+  ns.cdb.maxLevel, ns.cdb.maxPaused = "off", nil
+  Max.Check()
+  check("MaxLevel: unter Hoechststufe setzt Check maxLevel auf nil", ns.cdb.maxLevel == nil)
+  resetMax()
+  setLevel(60)
+  ns.cdb.route, ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused, ns.cdb.welcomed = nil, nil, nil, nil, nil
+  Max.Check()
+  check("MaxLevel: Stufe 60 ohne Route setzt maxLevel off und Pause",
+    ns.cdb.maxLevel == "off" and ns.cdb.paused == true)
+  check("MaxLevel: Stufe 60 ohne Route setzt maxPaused und welcomed",
+    ns.cdb.maxPaused == true and ns.cdb.welcomed == true)
+  resetMax()
+  setLevel(60)
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, nil, nil
+  Max.OpenRoute = function() return { n = "13-15 Testroute" } end
+  if UltimaMaxLevel then UltimaMaxLevel:Hide() end
+  Max.Check()
+  check("MaxLevel: offene Route zeigt Dialog UltimaMaxLevel",
+    UltimaMaxLevel ~= nil and UltimaMaxLevel._shown == true,
+    UltimaMaxLevel and tostring(UltimaMaxLevel._shown) or "kein Dialog")
+  check("MaxLevel: offener Dialog laesst maxLevel nil", ns.cdb.maxLevel == nil)
+  resetMax()
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, nil, nil
+  Max.TurnOff()
+  Max.Keep()
+  check("MaxLevel: Keep nach TurnOff setzt keep, Pause aus, maxPaused nil",
+    ns.cdb.maxLevel == "keep" and ns.cdb.paused == false and ns.cdb.maxPaused == nil)
+  resetMax()
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, true, nil
+  Max.TurnOff()
+  check("MaxLevel: TurnOff behaelt vorhandene Pause ohne maxPaused",
+    ns.cdb.maxLevel == "off" and ns.cdb.paused == true and ns.cdb.maxPaused == nil)
+  Max.Keep()
+  check("MaxLevel: Keep behaelt vorhandene Pause", ns.cdb.maxLevel == "keep" and ns.cdb.paused == true)
+  resetMax()
+end
+
+-- Speed: Schrottverkauf nur grauer Ware mit Wert, Reparatur nur bei genug Geld,
+-- Zwischensequenz nur mit Einstellung und ohne Umschalt abbrechen
+do
+  local Speed = ns.Speed
+  local container, itemInfo = C_Container, C_Item and C_Item.GetItemInfo
+  local canRepair, repairCost, getMoney, repairAll = CanMerchantRepair, GetRepairAllCost, GetMoney, RepairAllItems
+  local cancelCinematic, stopCinematic, shiftDown = CinematicFrame_CancelCinematic, StopCinematic, IsShiftKeyDown
+  local savedDb = { skip = ns.db.skipCinematics, sell = ns.db.sellJunk, repair = ns.db.autoRepair }
+  local savedPaused = ns.cdb.paused
+  local function resetSpeed()
+    C_Container = container
+    C_Item.GetItemInfo = itemInfo
+    CanMerchantRepair, GetRepairAllCost, GetMoney, RepairAllItems = canRepair, repairCost, getMoney, repairAll
+    CinematicFrame_CancelCinematic, StopCinematic, IsShiftKeyDown = cancelCinematic, stopCinematic, shiftDown
+    ns.db.skipCinematics, ns.db.sellJunk, ns.db.autoRepair = savedDb.skip, savedDb.sell, savedDb.repair
+    ns.cdb.paused = savedPaused
+  end
+  local used = {}
+  local junk = {
+    { quality = 0, itemID = 1001, stackCount = 1 },
+    { quality = 0, itemID = 1002, stackCount = 1 },
+    { quality = 0, itemID = 1003, stackCount = 1, hasNoValue = true },
+    { quality = 1, itemID = 1004, stackCount = 1 },
+  }
+  C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and #junk or 0 end,
+    GetContainerItemInfo = function(bag, slot) return bag == 0 and junk[slot] or nil end,
+    UseContainerItem = function(bag, slot) used[#used + 1] = bag .. ":" .. slot end }
+  C_Item.GetItemInfo = function() return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 25 end
+  local sold, money = Speed.SellJunk()
+  check("Speed: SellJunk verkauft nur grauen Schrott mit Wert", #used == 2 and sold == 2 and money == 50,
+    table.concat(used, ","))
+  resetSpeed()
+  local repairs, funds = {}, 1000
+  CanMerchantRepair = function() return true end
+  GetRepairAllCost = function() return 500, true end
+  GetMoney = function() return funds end
+  RepairAllItems = function(useGuildMoney) repairs[#repairs + 1] = useGuildMoney end
+  local cost = Speed.Repair()
+  check("Speed: Repair einmal mit false bei genug Geld", #repairs == 1 and repairs[1] == false and cost == 500,
+    #repairs .. " Aufrufe")
+  repairs, funds = {}, 100
+  cost = Speed.Repair()
+  check("Speed: Repair ohne genug Geld kein Aufruf", #repairs == 0 and cost == 0, #repairs .. " Aufrufe")
+  resetSpeed()
+  local cancels, stops = 0, 0
+  CinematicFrame_CancelCinematic = function() cancels = cancels + 1 end
+  StopCinematic = function() stops = stops + 1 end
+  ns.cdb.paused = false
+  IsShiftKeyDown = function() return false end
+  ns.db.skipCinematics = true
+  Speed.OnCinematic()
+  check("Speed: Cinematic mit Einstellung ohne Umschalt abbrechen", cancels == 1 and stops == 0, cancels .. " Aufrufe")
+  cancels = 0
+  IsShiftKeyDown = function() return true end
+  Speed.OnCinematic()
+  check("Speed: Cinematic mit Umschalt laufen lassen", cancels == 0 and stops == 0, cancels .. " Aufrufe")
+  cancels = 0
+  ns.db.skipCinematics = false
+  IsShiftKeyDown = function() return false end
+  Speed.OnCinematic()
+  check("Speed: Cinematic ohne Einstellung laufen lassen", cancels == 0 and stops == 0, cancels .. " Aufrufe")
+  resetSpeed()
+end
+
+-- MaxLevel/Speed Ergaenzung: Keep im Kampf, Warten ohne Questdaten, neue Stufengrenze,
+-- Haendler-Reparatur per Timer, Verkaufsgrenze, gesperrte Teile, Film stoppen
+do
+  local Max = ns.MaxLevel
+  local unitLevel, maxPlayerLevel = UnitLevel, GetMaxPlayerLevel
+  local combat, togglePanel, afterTimer = InCombatLockdown, ns.TogglePanel, C_Timer.After
+  local questsReady = ns.questsReady
+  local saved = { maxLevel = ns.cdb.maxLevel, paused = ns.cdb.paused, maxPaused = ns.cdb.maxPaused,
+    welcomed = ns.cdb.welcomed, route = ns.cdb.route }
+  local panelShown = ns.panel and ns.panel:IsShown()
+  local panelToggle = ns.panel and ns.panel.toggleAfterCombat
+  local function resetMaxExtra()
+    UnitLevel, GetMaxPlayerLevel = unitLevel, maxPlayerLevel
+    InCombatLockdown, ns.TogglePanel, C_Timer.After = combat, togglePanel, afterTimer
+    ns.questsReady = questsReady
+    ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused, ns.cdb.welcomed, ns.cdb.route =
+      saved.maxLevel, saved.paused, saved.maxPaused, saved.welcomed, saved.route
+    if ns.panel then
+      ns.panel.toggleAfterCombat = panelToggle
+      if panelShown then ns.panel:Show() else ns.panel:Hide() end
+    end
+    if ns.ApplyPause then ns.ApplyPause() end
+  end
+  InCombatLockdown = function() return true end
+  local toggles = 0
+  ns.TogglePanel = function() toggles = toggles + 1 end
+  if ns.panel then ns.panel:Hide(); ns.panel.toggleAfterCombat = nil end
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, false, nil
+  Max.Keep()
+  check("MaxLevel: Keep im Kampf ruft TogglePanel einmal, zeigt nicht direkt",
+    toggles == 1 and ns.panel ~= nil and ns.panel:IsShown() == false and ns.cdb.maxLevel == "keep",
+    toggles .. " Aufrufe")
+  toggles = 0
+  if ns.panel then ns.panel:Hide(); ns.panel.toggleAfterCombat = true end
+  Max.Keep()
+  check("MaxLevel: Keep im Kampf ohne Aufruf bei vorgemerktem Wechsel",
+    toggles == 0 and ns.panel ~= nil and ns.panel:IsShown() == false, toggles .. " Aufrufe")
+  InCombatLockdown = combat
+  ns.TogglePanel = togglePanel
+  UnitLevel = function() return 60 end
+  GetMaxPlayerLevel = function() return 60 end
+  ns.questsReady = false
+  ns.cdb.route = { n = "Testroute" }
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, false, nil
+  local scheduledMax = {}
+  C_Timer.After = function(delay, fn) scheduledMax[#scheduledMax + 1] = { delay = delay, fn = fn } end
+  Max.Check()
+  C_Timer.After = afterTimer
+  check("MaxLevel: Stufe 60 ohne Questdaten wartet 3 s statt TurnOff",
+    ns.cdb.maxLevel == nil and ns.cdb.paused == false and #scheduledMax == 1
+    and scheduledMax[1].delay == 3 and type(scheduledMax[1].fn) == "function",
+    #scheduledMax .. " Timer")
+  ns.questsReady = questsReady
+  ns.cdb.route = nil
+  ns.cdb.maxLevel, ns.cdb.paused, ns.cdb.maxPaused = nil, false, nil
+  if ns.panel then ns.panel.toggleAfterCombat = nil end
+  Max.TurnOff()
+  check("MaxLevel: TurnOff schaltet aus und pausiert selbst",
+    ns.cdb.maxLevel == "off" and ns.cdb.paused == true and ns.cdb.maxPaused == true)
+  UnitLevel = function() return 60 end
+  GetMaxPlayerLevel = function() return 70 end
+  Max.Check()
+  check("MaxLevel: Unter neuer Grenze setzt Check Pause und maxLevel zurueck",
+    ns.cdb.paused == false and ns.cdb.maxLevel == nil and ns.cdb.maxPaused == nil,
+    tostring(ns.cdb.maxLevel) .. "/" .. tostring(ns.cdb.paused))
+  resetMaxExtra()
+end
+
+do
+  local Speed = ns.Speed
+  local container, itemInfo = C_Container, C_Item and C_Item.GetItemInfo
+  local canRepair, repairCost, getMoney, repairAll = CanMerchantRepair, GetRepairAllCost, GetMoney, RepairAllItems
+  local shiftDown, afterTimer = IsShiftKeyDown, C_Timer.After
+  local movieFrame = MovieFrame
+  local savedDb = { skip = ns.db.skipCinematics, sell = ns.db.sellJunk, repair = ns.db.autoRepair }
+  local savedPaused = ns.cdb.paused
+  local function resetSpeedExtra()
+    C_Container = container
+    C_Item.GetItemInfo = itemInfo
+    CanMerchantRepair, GetRepairAllCost, GetMoney, RepairAllItems = canRepair, repairCost, getMoney, repairAll
+    IsShiftKeyDown, C_Timer.After, MovieFrame = shiftDown, afterTimer, movieFrame
+    ns.db.skipCinematics, ns.db.sellJunk, ns.db.autoRepair = savedDb.skip, savedDb.sell, savedDb.repair
+    ns.cdb.paused = savedPaused
+  end
+  local merchantItems = {}
+  local used, repairs, scheduled = {}, {}, {}
+  local function clearList(list) for i = #list, 1, -1 do list[i] = nil end end
+  local function clearAll() clearList(used); clearList(repairs); clearList(scheduled) end
+  C_Container = { GetContainerNumSlots = function(bag) return bag == 0 and #merchantItems or 0 end,
+    GetContainerItemInfo = function(bag, slot) return bag == 0 and merchantItems[slot] or nil end,
+    UseContainerItem = function(bag, slot) used[#used + 1] = bag .. ":" .. slot end }
+  C_Item.GetItemInfo = function() return nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, 25 end
+  CanMerchantRepair = function() return true end
+  GetRepairAllCost = function() return 500, true end
+  GetMoney = function() return 1000 end
+  RepairAllItems = function() repairs[#repairs + 1] = true end
+  C_Timer.After = function(delay, fn) scheduled[#scheduled + 1] = { delay = delay, fn = fn } end
+  IsShiftKeyDown = function() return false end
+  ns.db.skipCinematics, ns.db.sellJunk, ns.db.autoRepair = false, true, true
+  ns.cdb.paused = false
+  merchantItems = { { quality = 0, itemID = 1001, stackCount = 1 } }
+  clearAll()
+  Speed.OnMerchant()
+  check("Speed: Haendler verkauft Schrott, Reparatur erst per Timer 0.5",
+    #used == 1 and #repairs == 0 and #scheduled == 1 and scheduled[1].delay == 0.5
+    and type(scheduled[1].fn) == "function",
+    #used .. " verkauft, " .. #scheduled .. " Timer")
+  if scheduled[1] then scheduled[1].fn() end
+  check("Speed: Haendler-Timer repariert genau einmal", #repairs == 1, #repairs .. " Aufrufe")
+  merchantItems = {}
+  clearAll()
+  Speed.OnMerchant()
+  check("Speed: Haendler ohne Schrott repariert sofort",
+    #used == 0 and #repairs == 1 and #scheduled == 0, #repairs .. " Aufrufe")
+  merchantItems = { { quality = 0, itemID = 1001, stackCount = 1 } }
+  clearAll()
+  IsShiftKeyDown = function() return true end
+  Speed.OnMerchant()
+  check("Speed: Haendler mit Umschalt verkauft und repariert nicht",
+    #used == 0 and #repairs == 0 and #scheduled == 0)
+  IsShiftKeyDown = function() return false end
+  clearAll()
+  ns.cdb.paused = true
+  Speed.OnMerchant()
+  check("Speed: Haendler pausiert verkauft und repariert nicht",
+    #used == 0 and #repairs == 0 and #scheduled == 0)
+  ns.cdb.paused = false
+  merchantItems = { { quality = 0, itemID = 2000, stackCount = 1, isLocked = true } }
+  for i = 2, 16 do merchantItems[i] = { quality = 0, itemID = 2000 + i, stackCount = 1 } end
+  clearList(used)
+  local sold = Speed.SellJunk()
+  local lockedUsed = false
+  for _, entry in ipairs(used) do if entry == "0:1" then lockedUsed = true end end
+  check("Speed: SellJunk verkauft hoechstens 12 graue Teile", sold == 12 and #used == 12,
+    sold .. " verkauft")
+  check("Speed: SellJunk ueberspringt gesperrtes graues Teil", lockedUsed == false,
+    table.concat(used, ","))
+  local stops, hides = 0, 0
+  MovieFrame = { StopMovie = function() stops = stops + 1 end,
+    IsShown = function() return true end, Hide = function() hides = hides + 1 end }
+  ns.db.skipCinematics = true
+  Speed.OnMovie()
+  check("Speed: OnMovie stoppt und versteckt Film je genau einmal",
+    stops == 1 and hides == 1, stops .. "/" .. hides)
+  resetSpeedExtra()
 end
 
 io.write(fails == 0 and "Alle Pruefungen OK\n" or (fails .. " Pruefungen fehlgeschlagen\n"))

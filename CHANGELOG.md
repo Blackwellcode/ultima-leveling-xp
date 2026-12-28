@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.1.0 (2026-12-28)
+
+- Retail: the profession page of the welcome guide is replaced by "Full speed": skip cutscenes, sell junk and
+  repair at merchants (hold Shift to keep either from happening), plus your War Mode state. The same switches
+  are in the options. Trainer and talent switches no longer show on Retail.
+- Max level: a character at the level cap no longer gets the guide. If a route is still unfinished, Ultima asks
+  once whether you want to finish it; otherwise it turns itself off for that character. The minimap button or
+  /ultima brings it back.
+- Retail: no more empty dark boxes around player names on nameplates.
+
 ## 3.0.0 (2026-12-28)
 
 - New: a Retail version (The War Within / Midnight, 12.1.7) as its own download, UltimaLevelingXP-Retail. It

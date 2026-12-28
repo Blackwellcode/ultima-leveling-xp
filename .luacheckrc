@@ -10,7 +10,7 @@ globals = { "UltimaAccountDB", "UltimaCharDB", "UltimaRouteText", "UltimaRouteDa
     "SLASH_ULTIMALEVELING1", "SLASH_ULTIMALEVELING2" }
 read_globals = { "UltimaFlightData", "UltimaTravelData", "UltimaWalkData",
     "AcceptQuest", "BreakUpLargeNumbers", "BuyTrainerService", "C_AddOns", "C_ClassTalents", "C_Container",
-    "C_DeathInfo", "C_GameRules", "C_GossipInfo", "C_Item", "C_Map", "C_NamePlate", "C_QuestLog", "C_Secrets",
+    "C_DeathInfo", "C_GameRules", "C_PvP", "CanMerchantRepair", "CinematicFrame_CancelCinematic", "GameMovieFinished", "GetCoinTextureString", "GetRepairAllCost", "MovieFrame", "RepairAllItems", "StopCinematic", "C_GossipInfo", "C_Item", "C_Map", "C_NamePlate", "C_QuestLog", "C_Secrets",
     "C_Reputation", "C_SkillInfo", "C_Spell", "C_SpellBook", "C_TaxiMap", "C_Timer", "C_TooltipInfo", "C_Traits", "C_UnitAuras",
     "CompleteQuest", "CreateFrame", "date", "debugprofilestop", "EllesmereUI", "ERR_NEWTAXIPATH",
     "GameFontHighlightSmall", "GameTooltip", "GameTooltip_Hide", "GetActiveTitle", "GetAddOnMetadata",

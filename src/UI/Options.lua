@@ -172,6 +172,18 @@ if ns.RETAIL then
     for i = #CATEGORIES, 1, -1 do
         if CATEGORIES[i].key == "talents" then table.remove(CATEGORIES, i) end
     end
+    -- Lehrer kaufen auf Retail nichts mehr: der Schalter entfällt
+    for _, cat in ipairs(CATEGORIES) do
+        for i = #cat.options, 1, -1 do
+            if cat.options[i].path == "autoTrain" then table.remove(cat.options, i) end
+        end
+    end
+    CATEGORIES[#CATEGORIES + 1] = { key = "speed", label = "Full speed", options = {
+        { type = "toggle", path = "skipCinematics", label = "Skip cutscenes" },
+        { type = "toggle", path = "sellJunk", label = "Sell junk at merchants" },
+        { type = "toggle", path = "autoRepair", label = "Repair at merchants" },
+        { type = "note", label = "Hold Shift to watch a cutscene or to keep the merchant untouched." },
+    } }
 end
 ns.OPTION_CATEGORIES = CATEGORIES
 

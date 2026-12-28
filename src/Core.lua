@@ -28,6 +28,9 @@ local DEFAULTS = {
         autoQuest = true,      -- Quests der Route automatisch annehmen und abgeben (Umschalt setzt aus)
         autoTrain = true,      -- beim Lehrer die verlangten Zauber kaufen
         autoFly = true,        -- beim Flugmeister das Ziel wählen
+        skipCinematics = true, -- Retail: Zwischensequenzen überspringen (src/Speed.lua, Umschalt lässt sie laufen)
+        sellJunk = true,       -- Retail: Schrott beim Händler verkaufen
+        autoRepair = true,     -- Retail: beim Händler aus eigenem Gold reparieren
         fastLoot = true,       -- bei automatischem Plündern alles sofort aufnehmen (src/Loot.lua)
         questItems = true,     -- erledigte Quest-Items markieren, an der Bank einlagern (src/QuestItems.lua)
         travel = { flights = true, minSaving = 90 }, -- Reiseplaner: Flug/Ruhestein ab so vielen Sekunden Ersparnis

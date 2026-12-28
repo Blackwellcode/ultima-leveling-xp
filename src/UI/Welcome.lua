@@ -354,6 +354,47 @@ local function BuildRoute(page)
     end
 end
 
+-- Retail: keine Berufe, keine Dungeon-Routen; dafür die Tempo-Helfer und der Stand des Kriegsmodus
+local function BuildSpeed(page)
+    page.switches = {}
+    local y = 0
+    page.title = Heading(page, "", y)
+    y = y - 30
+    Label(page, L["Full speed"], y)
+    y = y - 22
+    SwitchRow(page, L["Skip cutscenes"], y, Account("skipCinematics"))
+    SwitchRow(page, L["Sell junk at merchants"], y - SWITCH_ROW, Account("sellJunk"))
+    SwitchRow(page, L["Repair at merchants"], y - 2 * SWITCH_ROW, Account("autoRepair"))
+    y = y - 3 * SWITCH_ROW - 4
+    y = y - Paragraph(page, L["Hold Shift to watch a cutscene or to keep the merchant untouched."], y) - 20
+    local rule = Hairline(page)
+    rule:SetHeight(1)
+    rule:SetPoint("TOPLEFT", 0, y + 10)
+    rule:SetPoint("TOPRIGHT", 0, y + 10)
+    Label(page, L["Experience bonus"], y)
+    y = y - 22
+    page.war = ns.Label(page, SZ.body, C.text, "OVERLAY", "Medium")
+    page.war:SetPoint("TOPLEFT", 0, y)
+    page.war:SetWidth(CW)
+    page.war:SetWordWrap(true)
+    y = y - 40
+    Paragraph(page, L["Every character of your warband at max level adds a mentor bonus to experience. Quests in War Mode give extra experience."], y)
+    function page:Refresh()
+        self.title:SetText(ns.F("Your route for %s", UnitName and UnitName("player") or ""))
+        ns.Fit(self.title, CW, 11)
+        local on, bonus
+        if ns.Speed then on, bonus = ns.Speed.WarMode() end
+        if on == nil then
+            self.war:SetText(L["War Mode: unknown"])
+        elseif on then
+            self.war:SetText(bonus and ns.F("War Mode is on: +%d %% experience.", bonus) or L["War Mode is on."])
+        else
+            self.war:SetText(L["War Mode is off. Turn it on in a capital city for extra experience."])
+        end
+        for _, sw in ipairs(self.switches) do sw:Refresh() end
+    end
+end
+
 local function BuildHelpers(page)
     page.switches = {}
     local y = 0
@@ -361,19 +402,24 @@ local function BuildHelpers(page)
     y = y - 30
     Label(page, L["Automation"], y)
     y = y - 22
-    SwitchRow(page, L["Accept and turn in route quests"], y, Account("autoQuest"))
-    SwitchRow(page, L["Buy the spells a step asks for"], y - SWITCH_ROW, Account("autoTrain"))
-    SwitchRow(page, L["Pick the flight destination"], y - 2 * SWITCH_ROW, Account("autoFly"))
-    SwitchRow(page, L["Suggest flights and Hearthstone"], y - 3 * SWITCH_ROW, Account("travel.flights"))
-    y = y - 4 * SWITCH_ROW - 14
+    local rows = { { "Accept and turn in route quests", "autoQuest" } }
+    if not ns.RETAIL then rows[#rows + 1] = { "Buy the spells a step asks for", "autoTrain" } end
+    rows[#rows + 1] = { "Pick the flight destination", "autoFly" }
+    rows[#rows + 1] = { "Suggest flights and Hearthstone", "travel.flights" }
+    for i, row in ipairs(rows) do SwitchRow(page, L[row[1]], y - (i - 1) * SWITCH_ROW, Account(row[2])) end
+    y = y - #rows * SWITCH_ROW - 14
     Label(page, L["Display"], y)
     y = y - 22
     SwitchRow(page, L["Show the arrow"], y, Account("arrow.shown"))
     SwitchRow(page, L["Show hints"], y - SWITCH_ROW, Account("hints"))
     SwitchRow(page, L["Markers on the world map"], y - 2 * SWITCH_ROW, Account("pins.world"))
     SwitchRow(page, L["Quest and level markers on nameplates"], y - 3 * SWITCH_ROW, Account("questPlates.enabled"))
-    SwitchRow(page, L["Show leveling talents in the talent window"], y - 4 * SWITCH_ROW, Account("talents.overlay"))
-    y = y - 5 * SWITCH_ROW - 4
+    local shown = 4
+    if not ns.RETAIL then
+        SwitchRow(page, L["Show leveling talents in the talent window"], y - 4 * SWITCH_ROW, Account("talents.overlay"))
+        shown = 5
+    end
+    y = y - shown * SWITCH_ROW - 4
     Paragraph(page, L["Ultima never picks a quest reward for you."] .. " " ..
         L["Hold Shift to pause all automation for one interaction."] .. " " ..
         L["You can change all of this later in the options."], y)
@@ -408,7 +454,7 @@ local function Show(index)
     frame.fade()
 end
 
-local BUILDERS = { BuildHowTo, BuildButtons, BuildRoute, BuildHelpers }
+local BUILDERS = { BuildHowTo, BuildButtons, ns.RETAIL and BuildSpeed or BuildRoute, BuildHelpers }
 
 local function Build()
     frame = CreateFrame("Frame", "UltimaWelcome", UIParent)
