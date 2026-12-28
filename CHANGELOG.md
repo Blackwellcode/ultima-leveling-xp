@@ -1,5 +1,13 @@
 # Changelog
 
+## 3.1.1 (2026-12-28)
+
+- Smoother frame rate: the path network now builds in smaller slices after login, /reload and zone changes
+  (even smaller in combat), so it no longer causes stutter.
+- In combat, the guide window no longer redraws every second; it only follows when you reach a waypoint and
+  catches up once the fight ends.
+- The arrow redraws its distance label only when the text changes.
+
 ## 3.1.0 (2026-12-28)
 
 - Retail: the profession page of the welcome guide is replaced by "Full speed": skip cutscenes, sell junk and

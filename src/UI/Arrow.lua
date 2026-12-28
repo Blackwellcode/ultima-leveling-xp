@@ -17,6 +17,9 @@ local pendingApply, pendingReset = false, false
 local Clock, Meters = ns.Clock, ns.Meters
 
 local function SetLabel(self, text, sub)
+    -- läuft bis zu 33-mal je Sekunde: nur bei geändertem Text neu setzen und messen
+    if self.labelText == text and self.labelSub == sub then return end
+    self.labelText, self.labelSub = text, sub
     self.dist:SetText(text or "")
     self.time:SetText(sub or "")
     self.pill:SetWidth(math.max(self.dist:GetStringWidth(), self.time:GetStringWidth()) + 16)
@@ -245,6 +248,7 @@ local function Build()
     arrow.time = ns.Label(arrow.pill, ns.Theme.size.small, ns.COLORS.text3, "OVERLAY", "Medium")
     arrow.time:SetPoint("TOP", arrow.dist, "BOTTOM", 0, -1)
     arrow.time:SetJustifyH("CENTER")
+    arrow.labelText = false -- erster SetLabel-Aufruf setzt immer (auch "kein Text": Pille ausblenden)
     BuildHearth()
     arrow:SetScript("OnUpdate", function(self, elapsed) ns.Guard("Arrow", Update, self, elapsed) end)
     arrow:SetShown(ns.db.arrow.shown and not ns.Paused())
@@ -257,6 +261,8 @@ ns.On("VIEW", function(view)
     local bound = S.BindLocation()
     hearthText = bound and ns.F("Use your Hearthstone (to %s)", bound) or nil
     if arrow and arrow.hearth then UpdateHearthCooldown(arrow.hearth) end
+    -- einmal je Auswertung neu messen: nach Schriftwechsel stimmt die Pillenbreite sonst nicht
+    if arrow then arrow.labelText = false end
 end)
 
 -- Größe (eigene Stufe mal automatischer Maßstab), Sichtbarkeit und bei Bedarf die Ausgangslage

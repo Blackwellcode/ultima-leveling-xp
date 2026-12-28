@@ -242,11 +242,14 @@ local function BuildAll(batch)
     for _, e in ipairs(pending) do TrailLink(e[1], e[2]) end
 end
 
--- Aufbau über OnUpdate mit Zeitbudget (4 ms je Bild). Der Handler hängt nur, solange gebaut wird.
+-- Aufbau über OnUpdate mit Zeitbudget (1,5 ms je Bild, im Kampf 0,5 ms), damit Login, /reload und Kampf
+-- nicht ruckeln. Der Handler hängt nur, solange gebaut wird.
+local BUDGET, BUDGET_COMBAT = 1.5, 0.5
 local driver = CreateFrame and CreateFrame("Frame") or nil
 local function Drive(self)
     local start = debugprofilestop()
-    while building and debugprofilestop() - start < 4 do
+    local budget = (InCombatLockdown and InCombatLockdown()) and BUDGET_COMBAT or BUDGET
+    while building and debugprofilestop() - start < budget do
         local ok, err = coroutine.resume(building)
         if not ok then
             print(ns.WARN .. ns.F("Path network build failed: %s", tostring(err)))

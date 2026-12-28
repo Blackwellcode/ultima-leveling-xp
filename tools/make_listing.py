@@ -1,22 +1,35 @@
 #!/usr/bin/env python3
-"""Generate listing images for the CurseForge/Wago project page.
+"""Generate listing images.
 
 Creates, offline with Pillow and 2x supersampling:
   docs/listing/icon-400.png  (400x400)
   docs/listing/route.png     (1600x900)
-  docs/listing/speed.png     (1600x900)
+  docs/listing/clients.png   (1600x900)
   docs/listing/options.png   (1600x900)
   docs/listing/maxlevel.png  (1600x900)
 
 Sources used verbatim:
   * Logo polygon shape: logo() / chevron() in tools/make-art.js, recolored
     (round disc 16171A, main shape ECEBE6, accent mark 40D0FF).
-  * Route and quest names (route.png, maxlevel.png): data/retail/Routes_A.lua
-    route n="The Waking Shores" and its quests "Adventuring in the Dragon
-    Isles", "The Waking Shores", "Excuse the Mess" (targets Sendrax and
-    Ambassador Fastrasz in the same file).
-  * Options texts (options.png): CATEGORIES in src/UI/Options.lua (Retail
-    list: General, Route, Automation, Warnings, Arrow and map, Full speed).
+  * Forever route (route.png main window): data/Routes_A.lua route
+    n="1-9 Zephras Isle" and its first three steps: quests "Coming of Age",
+    "Harmony in Balance", "Infestation Investigation" with NPCs Ailee
+    Farheart, Rorian the Dayseeker, Elatrell Featherlight in the same entry.
+  * Retail route (route.png second card, maxlevel.png dialog):
+    data/retail/Routes_A.lua route n="The Waking Shores" and its quests
+    "Adventuring in the Dragon Isles", "The Waking Shores", "Excuse the
+    Mess" (targets Sendrax and Ambassador Fastrasz in the same file).
+  * Options texts (options.png): the CATEGORIES present in both clients in
+    src/UI/Options.lua (General, Route, Automation, Warnings, Arrow and
+    map). Talents is Forever-only and Full speed is Retail-only there
+    (ns.RETAIL block in the same file), so neither is shown.
+  * Client features (clients.png): Forever leveling talents
+    (data/Talents.lua line 1; src/Engine/Talents.lua returns no builds on
+    Retail; src/UI/Options.lua Talents category), bonus tiles
+    (src/UI/Bonus.lua Forever tiles; Options.lua Warnings hint) and
+    autoTrain (removed on Retail in Options.lua); Retail Full speed
+    (src/Speed.lua: skip cinematics, sell junk, repair) and the War Mode
+    hint (src/Speed.lua WarMode; src/UI/Welcome.lua experience bonus).
   * Max-level dialog (maxlevel.png): src/UI/MaxLevel.lua.
 """
 
@@ -295,26 +308,29 @@ def make_icon():
 
 
 # ---------------------------------------------------------------------------
-# route.png - quest/zone names only from data/retail/Routes_A.lua
-# (route n="The Waking Shores"; quests/targets in the same route entry)
+# route.png - main window: data/Routes_A.lua route n="1-9 Zephras Isle"
+# (first three steps); second card: data/retail/Routes_A.lua route
+# n="The Waking Shores" (quests/targets in the same route entry)
 # ---------------------------------------------------------------------------
 
 def make_route():
     img, draw = gallery_base(
-        ("Leveling from", "1 to 90"),
-        "One step at a time, with arrow, map markers and quest automation.",
+        ("Leveling 1-60", "and 1-90"),
+        "WoW Forever and Retail, step by step with arrow, map markers and quest automation.",
     )
-    box = (652, 118, 1512, 782)
-    panel(draw, box, rail=True, tick_count=4, active_tick=1)
+    box = (652, 118, 1512, 496)
+    rows_y0 = box[1] + 100
+    tick_ys = [rows_y0 + 34 + i * 78 for i in range(3)]
+    panel(draw, box, rail=True, tick_count=3, active_tick=1, tick_ys=tick_ys)
     inner_x, right = box[0] + 28 + 34, box[2] - 36
-    y = window_header(draw, inner_x, right, box[1] + 38, "The Waking Shores") + 24
+    y = window_header(draw, inner_x, right, box[1] + 26, "1-9 Zephras Isle") + 16
 
     steps = [
-        ("done", "Adventuring in the Dragon Isles", "Sendrax"),
-        ("active", "The Waking Shores", "Sendrax"),
-        ("pending", "Excuse the Mess", "Ambassador Fastrasz"),
+        ("done", "Coming of Age", "Ailee Farheart"),
+        ("active", "Harmony in Balance", "Rorian the Dayseeker"),
+        ("pending", "Infestation Investigation", "Elatrell Featherlight"),
     ]
-    row_h, gap = 94, 14
+    row_h, gap = 68, 10
     title_font = load_font(MEDIUM, 28)
     sub_font = load_font(MEDIUM, 22)
     for state, title, sub in steps:
@@ -335,79 +351,106 @@ def make_route():
         max_w = right - title_x - (110 if state == "active" else 36)
         tf = fit_font(draw, title, MEDIUM, 28, max_w)
         tcol = LIGHT if state == "active" else TEXT2
-        draw_text(draw, title_x, y + 16, title, tf, tcol)
-        draw_text(draw, title_x, y + 56, sub, sub_font, MUTED)
+        draw_text(draw, title_x, y + 10, title, tf, tcol)
+        draw_text(draw, title_x, y + 42, sub, sub_font, MUTED)
         if state == "active":
             draw_arrow(draw, right - 46, cy, 42)
         y += row_h + gap
 
-    hline(draw, inner_x, right, y + 10, HAIR)
+    hline(draw, inner_x, right, y + 4, HAIR)
     # progress bar (no numbers)
-    bar_y = y + 36
+    bar_y = y + 16
     rrect(draw, (inner_x, bar_y, right, bar_y + 12), 6, fill=HAIR)
     rrect(draw, (inner_x, bar_y, inner_x + (right - inner_x) * 0.42, bar_y + 12), 6, fill=ACCENT)
-    # map-marker path
-    path_y = bar_y + 66
-    mx = [inner_x + 70, (inner_x + right) // 2, right - 70]
-    hline(draw, mx[0], mx[2], path_y, MUTED, width=2)
-    hline(draw, mx[0], mx[1], path_y, ACCENT, width=3)
-    draw.ellipse([(mx[0] - 11) * SS, (path_y - 11) * SS, (mx[0] + 11) * SS, (path_y + 11) * SS], fill=ACCENT)
-    draw_check(draw, mx[0], path_y, 7, DARK, width=2)
-    draw_diamond(draw, mx[1], path_y, 16, fill=ACCENT)
-    draw.ellipse([(mx[1] - 5) * SS, (path_y - 5) * SS, (mx[1] + 5) * SS, (path_y + 5) * SS], fill=DARK)
-    draw_diamond(draw, mx[2], path_y, 13, fill=PANEL, outline=MUTED, width=2)
-    labels = ["Sendrax", "Ambassador Fastrasz", "Excuse the Mess"]
-    for cxm, lab in zip(mx, labels):
-        lf = fit_font(draw, lab, MEDIUM, 21, 240)
-        draw_text(draw, cxm, path_y + 26, lab, lf, MUTED, anchor="ma")
+
+    # Smaller second card: the Retail route from data/retail/Routes_A.lua
+    box2 = (652, 516, 1512, 782)
+    rows2_y0 = box2[1] + 96
+    tick2_ys = [rows2_y0 + 22 + i * 52 for i in range(3)]
+    panel(draw, box2, rail=True, tick_count=3, active_tick=1, tick_ys=tick2_ys)
+    inner2, right2 = box2[0] + 28 + 34, box2[2] - 36
+    y2 = window_header(draw, inner2, right2, box2[1] + 24, "Retail: The Waking Shores") + 14
+    retail_steps = [
+        ("done", "Adventuring in the Dragon Isles · Sendrax"),
+        ("active", "The Waking Shores · Sendrax"),
+        ("pending", "Excuse the Mess · Ambassador Fastrasz"),
+    ]
+    row2_h, gap2 = 44, 8
+    for state, label in retail_steps:
+        if state == "active":
+            rrect(draw, (inner2, y2, right2, y2 + row2_h), 4, fill=PANEL2, outline=HAIR)
+        cy = y2 + row2_h / 2.0
+        icon_x = inner2 + 24
+        if state == "done":
+            draw.ellipse([(icon_x - 14) * SS, (cy - 14) * SS, (icon_x + 14) * SS, (cy + 14) * SS],
+                         outline=ACCENT, width=SS * 2)
+            draw_check(draw, icon_x, cy, 8, ACCENT, width=2)
+        elif state == "active":
+            draw_diamond(draw, icon_x, cy, 12, fill=ACCENT)
+            draw.ellipse([(icon_x - 4) * SS, (cy - 4) * SS, (icon_x + 4) * SS, (cy + 4) * SS], fill=DARK)
+        else:
+            draw_diamond(draw, icon_x, cy, 11, fill=PANEL, outline=MUTED, width=2)
+        lf = fit_font(draw, label, MEDIUM, 24, right2 - (inner2 + 56) - 16)
+        draw_text(draw, inner2 + 56, cy, label, lf, LIGHT if state == "active" else TEXT2, anchor="lm")
+        y2 += row2_h + gap2
 
     finish(img, DOCS / "route.png")
 
 
 # ---------------------------------------------------------------------------
-# speed.png - page "Full speed" (CATEGORIES retail entry in Options.lua)
+# clients.png - Forever features (Talents category, bonus tiles hint and
+# autoTrain in src/UI/Options.lua; data/Talents.lua) and Retail features
+# (Full speed category in src/UI/Options.lua, src/Speed.lua, War Mode hint
+# in src/UI/Welcome.lua)
 # ---------------------------------------------------------------------------
 
-def make_speed():
+def make_clients():
     img, draw = gallery_base(
-        ("Full speed", "on Retail"),
-        "Skip cutscenes, sell junk and repair on the way.",
+        ("Two clients,", "one addon"),
+        "The same addon adapts to WoW Forever and Retail.",
     )
-    box = (652, 132, 1512, 768)
-    panel(draw, box, rail=True, tick_count=4, active_tick=2)
-    inner_x, right = box[0] + 28 + 34, box[2] - 36
-    y = window_header(draw, inner_x, right, box[1] + 36, "Full speed") + 24
+    cards = [
+        ("WoW Forever · 1-60", [
+            "Leveling talents in the talent window",
+            "Reminders for free talent points",
+            "Bonus tiles for rested, food, sleeping bag and camp",
+            "Buy the spells a step asks for",
+        ]),
+        ("Retail · 1-90", [
+            "Skip cutscenes",
+            "Sell junk at merchants",
+            "Repair at merchants",
+            "War Mode status and experience hint",
+        ]),
+    ]
+    boxes = [(652, 118, 1070, 782), (1094, 118, 1512, 782)]
+    feat_font = load_font(MEDIUM, 24)
+    line_h, block_gap = 33, 26
+    for box, (title, features) in zip(boxes, cards):
+        inner_x, right = box[0] + 28 + 34, box[2] - 28
+        text_x = inner_x + 32
+        blocks = [wrap_lines(draw, f, feat_font, right - text_x) for f in features]
+        start_y = box[1] + 30 + 58 + 28
+        block_ys, cy = [], start_y
+        for lines in blocks:
+            block_ys.append(cy)
+            cy += len(lines) * line_h + block_gap
+        tick_ys = [by + len(lines) * line_h / 2.0 for by, lines in zip(block_ys, blocks)]
+        panel(draw, box, rail=True, tick_count=len(features), active_tick=0, tick_ys=tick_ys)
+        window_header(draw, inner_x, right, box[1] + 30, title)
+        for by, lines in zip(block_ys, blocks):
+            draw_diamond(draw, inner_x + 10, by + line_h / 2.0, 9, fill=ACCENT)
+            ly = by
+            for ln in lines:
+                draw_text(draw, text_x, ly, ln, feat_font, TEXT2)
+                ly += line_h
 
-    rows = ["Skip cutscenes", "Sell junk at merchants", "Repair at merchants"]
-    row_h = 88
-    card_x, card_y = inner_x, y
-    card_b = card_y + row_h * len(rows)
-    rrect(draw, (card_x, card_y, right, card_b), 4, fill=PANEL2, outline=HAIR)
-    for i, label in enumerate(rows):
-        ry = card_y + i * row_h
-        if i > 0:
-            hline(draw, card_x + 16, right - 16, ry, HAIR)
-        cy = ry + row_h / 2.0
-        lf = fit_font(draw, label, MEDIUM, 28, right - 28 - 64 - 20 - (card_x + 28))
-        draw_text(draw, card_x + 28, cy, label, lf, LIGHT, anchor="lm")
-        draw_switch(draw, right - 28 - 64, cy - 17, 64, 34, on=True)
-
-    sec_y = card_b + 38
-    draw_text(draw, inner_x, sec_y, "Experience bonus", load_font(MEDIUM, 28), TEXT2)
-    text_y = sec_y + 52
-    draw.rectangle([inner_x * SS, text_y * SS, (inner_x + 3) * SS, (text_y + 84) * SS], fill=ACCENT)
-    note_font = load_font(MEDIUM, 25)
-    ty = text_y
-    for ln in wrap_lines(draw, "War Mode is off. Turn it on in a capital city for extra experience.",
-                         note_font, right - (inner_x + 22)):
-        draw_text(draw, inner_x + 22, ty, ln, note_font, MUTED)
-        ty += 36
-
-    finish(img, DOCS / "speed.png")
+    finish(img, DOCS / "clients.png")
 
 
 # ---------------------------------------------------------------------------
-# options.png - categories and labels verbatim from CATEGORIES (Options.lua)
+# options.png - categories present in both clients, labels verbatim from
+# CATEGORIES in src/UI/Options.lua (Talents and Full speed omitted)
 # ---------------------------------------------------------------------------
 
 def make_options():
@@ -418,7 +461,7 @@ def make_options():
     box = (638, 96, 1532, 804)
     side_w = 196
     sidebar_x1 = box[0] + 28 + side_w
-    categories = ["General", "Route", "Automation", "Warnings", "Arrow and map", "Full speed"]
+    categories = ["General", "Route", "Automation", "Warnings", "Arrow and map"]
     item_h, item_gap, items_y0 = 46, 6, box[1] + 40
     tick_ys = [items_y0 + i * (item_h + item_gap) + item_h / 2.0 for i in range(len(categories))]
     panel(draw, box, rail=True, tick_count=len(categories), active_tick=0, tick_ys=tick_ys)
@@ -522,7 +565,7 @@ def draw_rich(draw, x, y, lines, font, line_h):
 def make_maxlevel():
     img, draw = gallery_base(
         ("Done at max", "level"),
-        "Ultima steps aside at the level cap, unless a route is still open.",
+        "On WoW Forever (1-60) and Retail (1-90): Ultima steps aside at the level cap, unless a route is still open.",
     )
     route_name = "The Waking Shores"
     body_segments = [
@@ -578,7 +621,7 @@ def make_maxlevel():
 def main():
     make_icon()
     make_route()
-    make_speed()
+    make_clients()
     make_options()
     make_maxlevel()
     print("Listing images generated in", DOCS)

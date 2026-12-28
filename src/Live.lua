@@ -200,6 +200,7 @@ local EVENTS = {
     "PLAYER_LEVEL_UP", "PLAYER_XP_UPDATE", "BAG_UPDATE_DELAYED", "ZONE_CHANGED", "ZONE_CHANGED_NEW_AREA",
     "ZONE_CHANGED_INDOORS", "SPELLS_CHANGED", "HEARTHSTONE_BOUND", "UI_INFO_MESSAGE",
     "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "GOSSIP_SHOW", "GET_ITEM_INFO_RECEIVED", "QUEST_WATCH_UPDATE",
+    "PLAYER_REGEN_ENABLED", -- nach dem Kampf einmal auswerten (der Sekundentakt ruht im Kampf)
 }
 
 ns.On("READY", function()
@@ -300,7 +301,16 @@ local function OnEvent(_, event, a1, a2, a3)
 end
 frame:SetScript("OnEvent", function(...) ns.Guard("Event", OnEvent, ...) end)
 
--- Wegpunkte erreicht man ohne Ereignis, daher jede Sekunde pruefen.
+-- Wegpunkte erreicht man ohne Ereignis, daher jede Sekunde pruefen. Im Kampf nur den Wegpunkt (merkt passierte
+-- Punkte, billig) und voll auswerten erst, wenn er wechselt: die Auswertung samt Fenster soll im Kampf keine Bilder
+-- kosten. PLAYER_REGEN_ENABLED holt die volle Auswertung nach dem Kampf nach.
+local combatWaypoint
 C_Timer.NewTicker(1, function()
-    if ns.routes and ns.view and ns.view.route then ns.RequestUpdate() end
+    if not (ns.routes and ns.view and ns.view.route) then return end
+    if InCombatLockdown() then
+        local wp = R.Waypoint(ns.view)
+        if wp == combatWaypoint then return end
+        combatWaypoint = wp
+    end
+    ns.RequestUpdate()
 end)
